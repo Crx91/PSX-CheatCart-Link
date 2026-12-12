@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>Xplorer64Link</AssemblyName>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>..\..\..\xplorer-link\src\XplorerLink.App\XplorerLink.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Xplorer64Link.Core\Xplorer64Link.Core.csproj" />
+    <!-- same look as Xplorer Link: its theme, buttons and badge icon, used as they are -->
+    <Compile Include="..\..\..\xplorer-link\src\XplorerLink.App\Theme.cs" Link="Shared\Theme.cs" />
+    <EmbeddedResource Include="..\..\..\xplorer-link\src\XplorerLink.App\XplorerLink.ico" LogicalName="XplorerLink.ico" Link="Shared\XplorerLink.ico" />
+  </ItemGroup>
+
+</Project>

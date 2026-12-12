@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Xplorer64Link</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- the LPTUSB adapter link (LptUsbLink, XplorerException) is shared with Xplorer Link -->
+    <ProjectReference Include="..\..\..\xplorer-link\src\XplorerLink.Core\XplorerLink.Core.csproj" />
+  </ItemGroup>
+
+</Project>
