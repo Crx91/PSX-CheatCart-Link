@@ -1,9 +1,9 @@
 # LPTUSB firmware for the Waveshare RP2350-Plus
 
 A port of `firmware/LPTUSB/LPTUSB.ino` (Pro Micro) to the Waveshare RP2350-Plus.
-Same serial protocol plus the Comms Link command `C`. It answers `?` with
-`LPTUSB8` (the Pro Micro answers `LPTUSB7`), so an app can tell whether `C` is
-there. Shark Link and Xplorer Link accept `LPTUSB7` or higher, and the legacy
+Same serial protocol plus the Comms Link command `C` and the Xplorer options
+`o`. It answers `?` with `LPTUSB9` (`LPTUSB8` had `C` but not `o`; the Pro Micro
+answers `LPTUSB7`), so an app can tell what is there. Shark Link and Xplorer Link accept `LPTUSB7` or higher, and the legacy
 GSPro / GSCC / X-Link 95 shims only check for a minimum version. They all find
 the adapter by sending `?` to every COM port, so the different USB ID does not
 matter.
@@ -87,11 +87,32 @@ pin 10 on GP7 and pin 11 on GP6 (D0–D7 must be 8 consecutive GPIOs).
 1Bh) and returns 4 bytes: reply, status (1 = ok, 0 = timeout/abort, 3 = pins
 not usable), and the ACK pulse length in ns (16 bit, little endian). In this
 mode GP7 is an output; every other command gives the pins back to the normal
-firmware. Only this firmware (`LPTUSB8`) has `C`; the Pro Micro (`LPTUSB7`)
+firmware. Only this firmware (`LPTUSB8` and later) has `C`; the Pro Micro (`LPTUSB7`)
 does not.
 
 Tested on hardware: the Equalizer menu (switch on) connects with `'i'` → `'d'`,
 `'n'` → `'o'` on the first try; the ACK pulse measures about 490 ns.
+
+### Xplorer options (`o`, for the Xplorer 64)
+
+`'o' opts` (no reply) changes the Xplorer path until the PC closes the port
+(DTR off) or sends `Z`, so apps that do not know it always get the default:
+
+- bit 0, `XOPT_STABLE_ACK`: in `x`, `y` and `t` an ACK change only counts once
+  ACK has kept its new level for a stable time; the bits are read after that.
+- bits 4-7: that stable time in µs, 1-15; 0 = `XOPT_STABLE_US` (10 µs). Added
+  later under the same ID `LPTUSB9`: the legacy shim reads only one digit after
+  `LPTUSB` (a `LPTUSB10` would count as version 1), and older `LPTUSB9` builds
+  mask `o` with 03h, so they ignore these bits and keep 10 µs. An app need not
+  tell them apart. Per received byte
+  the time counts 4 times, so it sets most of the speed.
+- bit 1, `XOPT_DRIVE_SELIN`: SELECT IN high is driven (3.3 V push-pull through
+  the 330 Ω resistor) instead of released to the weak internal pull-up.
+
+Xplorer64 Link sets both. With the default timing the Xplorer 64 (N64) loses
+bits and handshake steps when it sends, while the same transfer stepped by hand
+is clean (see `apps/xplorer64-link/README.md`, "Receiving: lost bits"). Only
+this firmware (`LPTUSB9` and later) has `o`.
 
 ## Timing
 

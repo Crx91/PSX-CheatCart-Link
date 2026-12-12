@@ -100,7 +100,15 @@ static std::vector<uint8_t> xpRx, xpBytes;
 
 static int selinHigh() { return !pinDir[PIN_SELIN] || pinOut[PIN_SELIN]; }
 
+// Bouncing lines (like the Xplorer 64 with the adapter's weak pull-ups): after
+// each step the next xpBounce pin reads still see the old bits, and ACK
+// alternates between its new and old level.
+static bool xpBounceOn = false;
+static int xpBounce = 0, xpOldAck = 0, xpOldBits = 0;
+
 static void xpPresent() {   // put step xpStep of byte xpPos on the lines
+  xpOldAck = xpAck; xpOldBits = xpBits;
+  if (xpBounceOn) xpBounce = 7;
   uint8_t v = xpPos < xpBytes.size() ? xpBytes[xpPos] : 0;
   switch (xpStep) {
     case 0: xpBits = 4 | (v >> 6); xpAck = 1; break;
@@ -165,6 +173,13 @@ static void cartTick() {
 bool gpio_get(unsigned p) {
   simMillis++;                          // every read advances the time
   if (pinDir[p]) return pinOut[p];
+  if (xpMode == 2 && xpBounce > 0 &&
+      (p == PIN_SLCT || p == PIN_PE || p == PIN_BUSY || p == PIN_ACK)) {
+    xpBounce--;
+    if (p == PIN_ACK) return (xpBounce & 1) ? xpAck : xpOldAck;
+    int b = xpOldBits;
+    return p == PIN_SLCT ? (b & 1) : p == PIN_PE ? ((b >> 1) & 1) : ((b >> 2) & 1);
+  }
   if (xpMode) {
     if (p == PIN_SLCT) return (xpBits >> 0) & 1;
     if (p == PIN_PE)   return (xpBits >> 1) & 1;
@@ -206,7 +221,7 @@ int main() {
 
   send({'?'});
   std::string id; for (int c; (c = get()) >= 0;) id += (char)c;
-  CHECK(id == "LPTUSB8\n", "ID is '%s'", id.c_str());
+  CHECK(id == "LPTUSB9\n", "ID is '%s'", id.c_str());
 
   // 1. fast mode, all 256 byte values
   for (int b = 0; b < 256; b++) {
@@ -312,6 +327,73 @@ int main() {
     CHECK(get() == 1, "Xplorer receive: status not ok");
   }
   printf("xplorer receive: 2 x 256 bytes tested\n");
+
+  // 8b. Xplorer options ('o'): with bouncing lines the receive only works with
+  //     XOPT_STABLE_ACK; XOPT_DRIVE_SELIN drives SELECT IN high; closing the
+  //     port (DTR off) clears the options
+  {
+    send({'o', 0x03});
+    send({'W', 2, 0x00});
+    CHECK(pinDir[PIN_SELIN] && pinOut[PIN_SELIN] == 1, "options: SELECT IN high not driven");
+    send({'W', 2, 0x08});
+    CHECK(pinDir[PIN_SELIN] && pinOut[PIN_SELIN] == 0, "options: SELECT IN low not driven low");
+
+    xpBytes.clear();
+    for (int b = 0; b < 256; b++) xpBytes.push_back((uint8_t)(b * 13 + 0x2B));
+    xpMode = 2; xpNewer = false; xpPos = 0; xpStep = 0; xpBounceOn = true;
+    xpLastSel = selinHigh(); xpPresent();
+    send({'y', 0, 1, 0, 10});
+    CHECK(Serial.out.size() == 257, "options: receive gave %zu bytes instead of 257", Serial.out.size());
+    int bad = 0;
+    for (int b = 0; b < 256 && !Serial.out.empty(); b++) if (get() != (uint8_t)(b * 13 + 0x2B)) bad++;
+    CHECK(bad == 0, "options: %d of 256 bytes wrong with bouncing lines", bad);
+    CHECK(get() == 1, "options: receive status not ok");
+
+    // the same bouncing lines without the option: the test above is not trivial
+    send({'o', 0x00});
+    xpPos = 0; xpStep = 0; xpLastSel = selinHigh(); xpPresent();
+    send({'y', 16, 0, 0, 2});
+    int good = 0;
+    for (int b = 0; b < 16 && Serial.out.size() > 1; b++) if (get() == (uint8_t)(b * 13 + 0x2B)) good++;
+    get();
+    CHECK(good < 16, "options: bouncing lines read right even without XOPT_STABLE_ACK");
+    // stable time in bits 4-7, each reads the bouncing lines right here
+    // (the simulated bounce is a few pin reads; how short it can be on the
+    // hardware is measured there) and the transfer gets faster with a shorter time
+    for (uint8_t us : {15, 8, 2}) {
+      send({'o', (uint8_t)(0x03 | (us << 4))});
+      CHECK(xStableUs == us, "options: stable time %u not set (%u)", us, xStableUs);
+      xpPos = 0; xpStep = 0; xpLastSel = selinHigh(); xpPresent();
+      uint32_t t0 = simMicros;
+      send({'y', 0, 1, 0, 10});
+      uint32_t dt = simMicros - t0;
+      int badUs = 0;
+      for (int b = 0; b < 256 && Serial.out.size() > 1; b++) if (get() != (uint8_t)(b * 13 + 0x2B)) badUs++;
+      uint8_t st = get();
+      CHECK(st == 1 && badUs == 0, "options: stable %u us: %d of 256 bytes wrong", us, badUs);
+      printf("  stable %2u us: %3d wrong, %u simulated us\n", us, badUs, dt);
+      Serial.out.clear();
+    }
+    send({'o', 0x03});
+    CHECK(xStableUs == XOPT_STABLE_US, "options: bits 4-7 = 0 does not give the default (%u)", xStableUs);
+    xpBounceOn = false; xpBounce = 0;
+
+    send({'o', 0x52});
+    Serial.dtrOn = false;
+    loop();
+    Serial.dtrOn = true;
+    CHECK(xOpts == 0, "options: not cleared by DTR off (%02X)", xOpts);
+    CHECK(xStableUs == XOPT_STABLE_US, "options: stable time not reset by DTR off (%u)", xStableUs);
+    send({'W', 2, 0x00});
+    CHECK(!pinDir[PIN_SELIN], "options: SELECT IN still driven after DTR off");
+    send({'W', 2, 0x08});
+    send({'o', 0x43});
+    send({'Z'});
+    CHECK(xOpts == 0, "options: not cleared by 'Z'");
+    CHECK(xStableUs == XOPT_STABLE_US, "options: stable time not reset by 'Z' (%u)", xStableUs);
+    Serial.out.clear();
+  }
+  printf("xplorer options: tested\n");
 
   // 9. Xplorer: start marker missing -> status 2; silent cartridge -> 'x'
   //    timeout reported by the next 'y'

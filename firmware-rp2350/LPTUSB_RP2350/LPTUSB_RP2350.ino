@@ -1,15 +1,23 @@
 /*
   LPTUSB for the Waveshare RP2350-Plus (RP2350, 3.3 V)
   Port of firmware/LPTUSB/LPTUSB.ino (Pro Micro) with the same serial
-  protocol plus the Comms Link command 'C'. ID "LPTUSB8" (= LPTUSB7 + 'C'),
-  so Shark Link, Xplorer Link (LPTUSB7 or higher) and the legacy GSPro / GSCC / X-Link 95 shims work unchanged.
+  protocol plus the Comms Link command 'C' and the Xplorer options 'o'.
+  ID "LPTUSB9" (LPTUSB8 = LPTUSB7 + 'C', LPTUSB9 = + 'o'; the stable time in
+  bits 4-7 of 'o' came later under the same ID, since the legacy shim reads only
+  one digit and older LPTUSB9 builds ignore those bits), so Shark Link,
+  Xplorer Link (LPTUSB7 or higher) and the legacy GSPro / GSCC / X-Link 95 shims work unchanged.
   Core: Arduino-Pico (earlephilhower), see firmware-rp2350/build.sh.
 
   The PC sends commands over the virtual COM port:
     'W' reg val   write register (0 = data, 2 = control)       -> no reply
     'R' reg       read register (0 = data, 1 = status, 2 = control) -> 1 byte
-    '?'           identification                               -> "LPTUSB8\n"
-    'Z'           reset everything to the initial state
+    '?'           identification                               -> "LPTUSB9\n"
+    'Z'           reset everything to the initial state (options too)
+    'o' opts      Xplorer options until the port is closed: bit0 = ACK must be
+                  stable before it counts, bit1 = drive SELECT IN high,
+                  bits 4-7 = that stable time in us (0 = 10 us; older
+                  LPTUSB9 builds ignore these bits)
+                  (see XOPT_*; used by Xplorer64 Link)         -> no reply
     'X' byte tmo  Datel V3 nibble exchange of 1 byte. tmo = timeout per step
                   in ms, 0 = forever (abort with byte 0x1B)    -> reply, ok(1)/timeout(0)
     'B' lo hi     block receive: send a 0 n times, collect the replies
@@ -166,13 +174,34 @@ static void applyDataDirection() {
   }
 }
 
+// Xplorer options, set with 'o' and cleared when the PC closes the port (DTR
+// off), so an app that does not know them always gets the default behaviour.
+// Used by Xplorer64 Link: the Xplorer 64 (N64) gets out of step with the default
+// timing (bits read as 0, handshake steps lost), while a hand-stepped transfer
+// is clean.
+//   XOPT_STABLE_ACK   'x' / 'y': ACK only counts once it has kept its new level
+//                     for xStableUs (bits 4-7 of 'o', 0 = XOPT_STABLE_US), and
+//                     the bits are read after that
+//   XOPT_DRIVE_SELIN  SELECT IN high is driven (3.3 V push-pull) instead of
+//                     released to the weak internal pull-up
+const uint8_t XOPT_STABLE_ACK  = 0x01;
+const uint8_t XOPT_DRIVE_SELIN = 0x02;
+const uint8_t XOPT_STABLE_US   = 10;   // default stable time
+static uint8_t xOpts;
+static uint8_t xStableUs = XOPT_STABLE_US;
+
 static void writeControl(uint8_t v) {
   ctrlLatch = v;
   // Standard LPT: bit0 STROBE, bit1 AUTOFD, bit3 SELIN are inverted; bit2 INIT is not.
   setOC(PIN_STROBE, !(v & 0x01));
   setOC(PIN_AUTOFD, !(v & 0x02));
   setOC(PIN_INIT,    (v & 0x04));
-  setOC(PIN_SELIN,  !(v & 0x08));
+  if ((xOpts & XOPT_DRIVE_SELIN) && PIN_SELIN != NC) {
+    gpio_put(PIN_SELIN, !(v & 0x08));
+    gpio_set_dir(PIN_SELIN, GPIO_OUT);
+  } else {
+    setOC(PIN_SELIN, !(v & 0x08));
+  }
   applyDataDirection();
 }
 
@@ -363,16 +392,34 @@ static bool xTimedOut(uint32_t t0, uint8_t tmo) {
   return false;
 }
 
+// XOPT_STABLE_ACK: true once ACK has read 'want' for xStableUs in a row
+static bool xAckStable(uint8_t want) {
+  for (uint8_t i = 0; i < xStableUs; i++) {
+    delayMicroseconds(1);
+    if (xAck() != want) return false;
+  }
+  return true;
+}
+
 static bool xWaitAck(uint8_t want, uint8_t tmo) {
   uint32_t t0 = millis();
-  while (xAck() != want) if (xTimedOut(t0, tmo)) return false;
-  return true;
+  for (;;) {
+    while (xAck() != want) if (xTimedOut(t0, tmo)) return false;
+    if (!(xOpts & XOPT_STABLE_ACK) || xAckStable(want)) return true;
+    if (xTimedOut(t0, tmo)) return false;
+  }
 }
 
 static bool xWaitWhile(uint8_t tbl, uint8_t tmo) {
   uint32_t t0 = millis();
-  while (xTbl() == tbl) if (xTimedOut(t0, tmo)) return false;
-  return true;
+  for (;;) {
+    while (xTbl() == tbl) if (xTimedOut(t0, tmo)) return false;
+    if (!(xOpts & XOPT_STABLE_ACK)) return true;
+    uint8_t i = 0;                      // must stay different for xStableUs
+    while (i < xStableUs) { delayMicroseconds(1); if (xTbl() == tbl) break; i++; }
+    if (i == xStableUs) return true;
+    if (xTimedOut(t0, tmo)) return false;
+  }
 }
 
 // Idle state of the lines, as X-Link leaves them: data 00h, SELECT IN low.
@@ -684,6 +731,11 @@ void setup() {
 }
 
 void loop() {
+  if (xOpts && !Serial.dtr()) {  // the PC closed the port: back to the default behaviour
+    xOpts = 0;
+    xStableUs = XOPT_STABLE_US;
+    writeControl(ctrlLatch);
+  }
   while (Serial.available()) {
     int c = Serial.read();
     ledCmdStart();             // LED blinks during the command and LED_HOLD_MS after it
@@ -753,13 +805,22 @@ void loop() {
         xTurboBlock((uint16_t)(lo | (hi << 8)), (uint8_t)f, (uint8_t)t);
         break;
       }
+      case 'o': {
+        int v = waitByte(); if (v < 0) break;
+        xOpts = (uint8_t)v & (XOPT_STABLE_ACK | XOPT_DRIVE_SELIN);
+        xStableUs = ((uint8_t)v >> 4) ? ((uint8_t)v >> 4) : XOPT_STABLE_US;
+        writeControl(ctrlLatch);           // SELECT IN in its new drive mode
+        break;
+      }
       case 0x1B:
         break;                 // abort outside an 'X': ignore
       case '?':
-        Serial.print(F("LPTUSB8\n"));
+        Serial.print(F("LPTUSB9\n"));
         break;
       case 'Z':
         xerr = 0;
+        xOpts = 0;
+        xStableUs = XOPT_STABLE_US;
         resetState();
         break;
       default:
