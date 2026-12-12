@@ -1,24 +1,42 @@
-# PSX CheatCart Link: PS1 cheat cartridges over USB on Windows 11
+# PSX CheatCart Link: cheat cartridges over USB on Windows 11
 
 PlayStation cheat cartridges such as the **GameShark / Action Replay** (Datel)
-and the **Xplorer / Xploder** (FCD / Blaze) connect to a PC through the
-parallel port. Modern PCs have no parallel port, and Windows 11 no longer lets
-programs access one directly.
+and the **Xplorer / Xploder** (FCD / Blaze), and the N64 **Xplorer 64**, connect
+to a PC through the parallel port. Modern PCs have no parallel port, and
+Windows 11 no longer lets programs access one directly.
 
-This project replaces that link with a cheap **Pro Micro (ATmega32u4)** that
-acts as the parallel port, plus two Windows programs of our own:
+This project replaces that link with a small USB board that acts as the
+parallel port, plus three Windows programs of our own:
 
 ```
-Shark Link / Xplorer Link ──USB──> Pro Micro (LPTUSB firmware) ──DB25──> cartridge
+Shark Link / Xplorer Link / Xplorer64 Link ──USB──> adapter (LPTUSB firmware) ──DB25──> cartridge
 ```
 
 | Program | Cartridge | Folder |
 |---|---|---|
-| **Shark Link** | GameShark / Action Replay Pro 3.1 and 3.2 (Datel V3) | [`apps/shark-link`](apps/shark-link/README.md) |
+| **Shark Link** | GameShark / Action Replay Pro 3.x (Datel V3), GameShark 2.0 – 2.4 and the Datel Equalizer | [`apps/shark-link`](apps/shark-link/README.md) |
 | **Xplorer Link** | Xplorer / Xploder / X-Terminator, every release 1.x to 4.x | [`apps/xplorer-link`](apps/xplorer-link/README.md) |
+| **Xplorer64 Link** | Xplorer 64 / Xploder 64 (N64) | [`apps/xplorer64-link`](apps/xplorer64-link/README.md) |
 
-One adapter with one firmware serves both cartridges. The original Datel GSPro
-and FCD X-Link 95 also run on it through a DLL shim; see [Legacy](#legacy-gspro-usb-and-x-link-95).
+The original Datel GSPro, GSCC and FCD X-Link 95 also run on the adapter
+through a DLL shim; see [Legacy](#legacy-gspro-usb-gscc-and-x-link-95).
+
+## Two adapters
+
+There are two versions of the adapter. Both use the same serial protocol, and
+every program finds the adapter by itself.
+
+| | **Pro Micro** (ATmega32u4) | **Waveshare RP2350-Plus** |
+|---|---|---|
+| Firmware | [`firmware/`](firmware), ID `LPTUSB7` | [`firmware-rp2350/`](firmware-rp2350/README.md), ID `LPTUSB9` |
+| GameShark / Action Replay Pro 3.x (V3) | yes | yes (code list download in 2 s) |
+| GameShark 2.0 – 2.4, Datel Equalizer (Comms Link) | no | yes |
+| Xplorer / Xploder (PSX) | yes | yes |
+| Xplorer 64 (N64) | ping only | yes |
+| Legacy GSPro / GSCC / X-Link 95 | yes | yes |
+
+**For a new adapter, take the RP2350-Plus**: it does everything. The Pro Micro
+remains supported for the V3 GameShark and the PSX Xplorer.
 
 ## Downloads
 
@@ -27,13 +45,15 @@ page has everything ready to use:
 
 | File | What |
 |---|---|
-| `SharkLink.zip` | Shark Link for the GameShark / Action Replay |
+| `SharkLink.zip` | Shark Link for the GameShark / Action Replay / Equalizer |
 | `XplorerLink.zip` | Xplorer Link for the Xplorer / Xploder |
+| `Xplorer64Link.zip` | Xplorer64 Link for the Xplorer 64 |
+| `LPTUSB_RP2350.uf2` | Firmware for the RP2350-Plus |
 | `LPTUSB.hex` | Compiled firmware for the Pro Micro |
-| `LPTUSB.ino` | Firmware source, for the Arduino IDE |
+| `LPTUSB.ino` | Pro Micro firmware source, for the Arduino IDE |
 | `GSPro-USB.zip` | Legacy: Datel GSPro with the USB shim (release v1.1.0) |
 
-Shark Link and Xplorer Link need the
+The three programs need the
 [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
 (Windows x64).
 
@@ -41,29 +61,47 @@ Shark Link and Xplorer Link need the
 
 | Folder / file | What |
 |---|---|
-| `firmware/` | Firmware for the Pro Micro: `LPTUSB.hex` and the source `LPTUSB/LPTUSB.ino` (pin table at the top) |
+| `firmware/` | Pro Micro firmware: `LPTUSB.hex` and the source `LPTUSB/LPTUSB.ino` (pin table at the top) |
+| `firmware-rp2350/` | RP2350-Plus firmware: `LPTUSB_RP2350.uf2`, the source, wiring and details |
 | `apps/shark-link/` | Shark Link (C#, .NET 10) |
 | `apps/xplorer-link/` | Xplorer Link (C#, .NET 10) |
+| `apps/xplorer64-link/` | Xplorer64 Link (C#, .NET 10), with research notes on the Xplorer 64 firmware |
 | `legacy/gspro-usb/` | Datel GSPro, patched to use the adapter: `GSPro USB.exe`, `LPTUSB.dll`, `LPTUSB.ini` |
-| `legacy/xlink95-usb/` | The X-Link 95 shim: `XLUSB.dll`, `LPTUSB.ini` |
-| `legacy/shim/` | Source of `LPTUSB.dll` and `XLUSB.dll` |
+| `legacy/gscc-usb/` | GSCC, patched to use the adapter: `gscc USB.exe`, `GSCCUSB.dll`, `LPTUSB.ini` |
+| `legacy/xlink95-usb/` | X-Link 95, patched to use the adapter: `Xlink95 USB.exe`, `XLUSB.dll`, `LPTUSB.ini` |
+| `legacy/shim/` | Source of `LPTUSB.dll`, `XLUSB.dll` and `GSCCUSB.dll` |
 | `tools/lpttest.ps1` | Test program for the wiring |
-| `tools/patch_exe.py` | Patches `GSPro Modded.exe` or `Xlink95.exe` to use the shim |
+| `tools/patch_exe.py` | Patches `GSPro Modded.exe`, `gscc.exe` or `Xlink95.exe` to use the shim |
 | `tools/xplorer_fcd_decrypt.py` | Decrypts a Blaze Xplorer `.FCD` ROM image |
+| `tools/datel_enc.py`, `tools/datel_lzari.py` | Decrypt / encrypt Datel `.enc` ROM images, unpack their LZARI files |
+| `tools/gs3_poc_memread.py`, `tools/gs3_test_memread.ps1` | Proof of concept: memory read in the GameShark Pro 3 main menu |
 | `tools/analyse/` | Scripts that extract the addresses in `legacy/shim/gs_sites.h` from GSPro |
-| `tests/sim_firmware.cpp` | Simulation test of the firmware with an emulated cartridge |
+| `tests/` | Simulation tests of both firmwares with an emulated cartridge |
 | `PROTOCOL.md` | How the cartridges talk over the parallel port, and the firmware commands |
 
 ## The adapter
 
-### What you need
+### RP2350-Plus
+
+Wiring, the 3.3 V / 5 V notes and flashing are in
+[`firmware-rp2350/README.md`](firmware-rp2350/README.md). In short: every
+signal line through a 330 Ω resistor, no level shifter, and to flash hold
+**BOOT**, plug in USB and copy `LPTUSB_RP2350.uf2` to the `RP2350` drive.
+
+Plug the adapter into USB **before** switching the console on, and switch the
+console off before unplugging the adapter: the RP2350 inputs are only 5 V
+tolerant while the board is powered.
+
+### Pro Micro
+
+#### What you need
 
 - Pro Micro **5 V / 16 MHz** (ATmega32u4)
 - A **female** DB25 connector (the cartridges have a male connector)
 - 14 resistors of **330 Ω** (protection between the 5 V lines)
 - A USB cable and some wire
 
-### Wiring
+#### Wiring
 
 Every signal line goes through a **330 Ω resistor**. GND is connected directly.
 
@@ -92,7 +130,7 @@ On the Pro Micro, pins 2–6 are next to each other on one side, and 10, 16, 14,
 15 and A0 are next to each other on the other side. Used different pins? Then
 change the pin table at the top of `LPTUSB.ino` and recompile.
 
-### Flashing the firmware
+#### Flashing the firmware
 
 **With the Arduino IDE:** open `firmware/LPTUSB/LPTUSB.ino`, choose
 Tools → Board → **Arduino Leonardo**, choose the COM port and click Upload.
@@ -115,7 +153,7 @@ Optional, without a cartridge: right-click `tools/lpttest.ps1` →
 - Option 2: connect pins 10, 11, 12, 13 and 15 to GND one at a time with a
   wire and check that the right value changes.
 
-## Shark Link (GameShark / Action Replay)
+## Shark Link (GameShark / Action Replay / Equalizer)
 
 **Shark Link** is our own replacement for Datel's GSPro. It talks to the
 adapter directly: no patched exe, no DLL shim.
@@ -123,27 +161,37 @@ adapter directly: no patched exe, no DLL shim.
 1. Flash the firmware and install the .NET 10 Desktop Runtime.
 2. Unzip `SharkLink.zip` and start `SharkLink.exe`.
 3. Switch on the PlayStation with the cartridge, stay in the cartridge's main
-   menu and click **Connect**. The COM port is found automatically.
+   menu and click **Connect**. For a GameShark 2.x or an Equalizer, first
+   choose it next to Connect. The COM port is found automatically.
 
 What it does:
 
-- **Code list** download and upload for the Pro 3.1 / 3.2 releases (GameShark,
-  Action Replay Pro, Pro Action Replay 3, Game Buster). Every upload first
-  backs up the list on the cartridge, and reads it back afterwards to compare.
-- **Code list editor** in the GSPro text format.
+- **Code list** download and upload: Pro 3.1 / 3.2 (GameShark, Action Replay
+  Pro, Pro Action Replay 3, Game Buster) in the main menu; GameShark 2.0 – 2.4
+  at power-on or from a running game; Equalizer from a running game. Every
+  upload first backs up the list on the cartridge, and reads it back afterwards
+  to compare.
+- **Code list editor** in the GSPro text format, with **Test now** in a running
+  game.
 - **ROM dumps** (1.99 to Pro 3.2): open them, edit the list and save a new ROM
   image for a flash programmer.
-- **Memory window**, **trainer search** and **Test now** in a running game.
+- **Memory window** and **trainer search** in a running game.
+- **Memory cards**: both cards with titles and icons, copy, export / import
+  (`.PSX`), delete, format and whole-card `.mcd` images.
+- **Dump BIOS** and the BIOS version in Cart Info.
+- **Flash ROM**: write a new ROM to a GameShark Pro 3.0 – 3.2 with its own
+  upgrade command, optionally keeping the code list.
 
-Tested on a GameShark Pro 3.2: connecting, and downloading and uploading the
-code list. The memory functions are not yet tested on hardware. Details,
-the supported releases and the command-line tool are in
+Tested on hardware with a GameShark Pro 3.2 (code list, memory, trainer search,
+memory cards, BIOS dump, Flash ROM), a GameShark 2.2 and a Datel Equalizer.
+Not yet tested: Test now, Equalizer upload and the extended firmware commands.
+Details, the supported releases and the command-line tool are in
 [`apps/shark-link/README.md`](apps/shark-link/README.md).
 
 ## Xplorer Link (Xplorer / Xploder)
 
 **Xplorer Link** is our own replacement for FCD's X-Link 95. It needs the full
-wiring above (D0–D7 and pin 17).
+wiring (D0–D7 and pin 17).
 
 1. Flash the firmware and install the .NET 10 Desktop Runtime.
 2. Unzip `XplorerLink.zip` and start `XplorerLink.exe`.
@@ -152,29 +200,61 @@ wiring above (D0–D7 and pin 17).
 
 What it does:
 
-- **Cheats**: download the cheat list, edit it and upload it again. Before an
+- **Cheats**: download the cheat list, edit it and upload it again (every
+  release, including the compressed lists of the FX / LIT carts). Before an
   upload the ROM is backed up; afterwards it is read back and compared.
+  **Restore ROM** burns a saved backup or chip dump back.
 - **Test now**: write a cheat into the running game once. Encrypted codes
   (keys 4–7) are decrypted first.
 - **Trainer search**, **watch list** with **Lock Value**, and **Mem Edit**
   (hex view of PS1 memory).
-- **Grab**: save the screen as PNG or BMP (firmware 1.x–3.x via the Xplorer
-  menu; 4.x not yet tested). **Freeze Frame** and **Pause PSX**.
+- **Memory Card Manager**: both cards with icons, copy, export / import
+  (`.PSX`), format, `.mcd` images, and writing **FreePSXBoot** cards for the
+  BIOS of this PS1.
+- **Dump BIOS**, and the BIOS version in Info.
+- **Grab**: save the screen as PNG or BMP. **Freeze Frame** and **Pause PSX**.
 
-Tested on Windows 11 with an Xplorer 2.008 and a 2.19 PRO. The cheat list can
-be read from every release (1.x to 4.x, including the compressed lists of the
-FX / LIT carts); uploading to 3.x / 4.x is not yet tested on hardware. Details
-are in [`apps/xplorer-link/README.md`](apps/xplorer-link/README.md).
+Tested on Windows 11 with an Xplorer 2.008, 2.19 PRO, 4.50 PRO and 4.52 PRO.
+Not yet tested on hardware: Restore ROM, Dump BIOS, Grab on 4.x, and card
+import, image write and FreePSXBoot. Details, including a bug in the 4.50 PRO
+firmware, are in [`apps/xplorer-link/README.md`](apps/xplorer-link/README.md).
 
-## Legacy: GSPro USB and X-Link 95
+## Xplorer64 Link (Xplorer 64, N64)
+
+**Xplorer64 Link** talks to the N64 Xplorer 64 / Xploder 64 in its own menu.
+It needs the **RP2350-Plus** adapter (firmware `LPTUSB9`); with the Pro Micro
+only the ping works.
+
+1. Flash the RP2350 firmware and install the .NET 10 Desktop Runtime.
+2. Unzip `Xplorer64Link.zip` and start `Xplorer64Link.exe`.
+3. Switch on the N64 with the Xplorer 64, stay in its menu and click
+   **Connect**.
+
+What it does:
+
+- **Code list**: show the cartridge's games and codes (encrypted codes
+  decrypted), edit them, export as text and flash the edited ROM back.
+- **Dump ROM**: the Xplorer 64's own 256 KB ROM.
+- **Dump game**: the game cartridge behind the Xplorer, checked with the
+  header checksum (8 MB in about 9.5 minutes).
+- **In-game link and memory search** (experimental): an extra piece of code
+  is installed at the game start, after which memory can be read and written
+  in a running game and searched as in Xplorer Link. At least one cheat must
+  be on.
+
+Tested with an Xplorer 64 v1.067e and Super Mario 64. The code list editor
+window is not yet tested. Details, the command-line tool and the research
+notes are in [`apps/xplorer64-link/README.md`](apps/xplorer64-link/README.md).
+
+## Legacy: GSPro USB, GSCC and X-Link 95
 
 Before Shark Link and Xplorer Link, the original programs were made to work
-through a DLL shim. They still work with the same firmware.
+through a DLL shim. They still work with both adapters.
 
 ### GSPro USB
 
 ```
-GSPro USB.exe ──_inp/_outp──> LPTUSB.dll ──USB──> Pro Micro ──DB25──> cartridge
+GSPro USB.exe ──_inp/_outp──> LPTUSB.dll ──USB──> adapter ──DB25──> cartridge
 ```
 
 1. Flash the firmware.
@@ -187,25 +267,25 @@ How it works:
 - `tools/patch_exe.py` changes only the name of the import DLL in
   `GSPro Modded.exe`: `MSVCRT.dll` becomes `LPTUSB.dll` (same length).
 - `LPTUSB.dll` forwards all C runtime functions to the real `msvcrt.dll`,
-  except `_inp` and `_outp`: those go over USB to the Pro Micro.
+  except `_inp` and `_outp`: those go over USB to the adapter.
 - Windows 11 refuses to read the BIOS address of LPT1; the DLL returns `0x378`
   there.
 - For speed, the DLL recognises the loops in GSPro that exchange bytes, and
-  lets the Pro Micro perform the whole handshake (or a whole block) itself.
+  lets the adapter perform the whole handshake (or a whole block) itself.
   See `PROTOCOL.md`.
 
 Settings in `LPTUSB.ini`:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `Port` | `auto` | COM port of the Pro Micro, e.g. `COM5`, or `auto` |
-| `Fast` | `1` | The Pro Micro does the handshake with the cartridge itself |
+| `Port` | `auto` | COM port of the adapter, e.g. `COM5`, or `auto` |
+| `Fast` | `1` | The adapter does the handshake with the cartridge itself |
 | `Block` | `1` | Receive and send in blocks (requires `Fast=1`) |
 | `Log` | `0` | `1` = write every port access to `lptusb.log` |
 
 If something does not work, first try `Block=0`, then `Fast=0`.
 
-Measured with a GameShark Pro V3.2:
+Measured with a GameShark Pro V3.2 on the Pro Micro:
 
 | Action | Byte by byte | Default (`Fast=1`, `Block=1`) |
 |---|---|---|
@@ -222,7 +302,7 @@ corner** of the *System Information* tab:
 
 The tab then appears next to the others (once per session). This has not been
 tested with the adapter yet, so try it with a memory card that holds nothing
-important.
+important. Shark Link's Mem Card window does the same and is tested.
 
 ### GSCC (Game Software Code Creator)
 
@@ -242,7 +322,7 @@ python tools/patch_exe.py gscc.exe "gscc USB.exe"
    **GS 3.XX** and **LPT Port** to **378**, and save.
 
 `GSCCUSB.dll` replaces GSCC's own inp/outp helpers, reports TotalIO as running
-(so no driver is installed), and lets the Pro Micro do GSCC's byte handshake
+(so no driver is installed), and lets the adapter do GSCC's byte handshake
 (`'X'`), like GSPro USB. Tested on a GameShark Pro 3.2: downloading the code
 list (106 KB text, about 90 s). Uploading, the memory functions and the memory
 card manager are not yet tested.
@@ -272,16 +352,19 @@ so this is mainly kept for reference.
 On Linux or WSL:
 
 ```
-sh firmware/build.sh      # arduino-cli with core arduino:avr
-sh legacy/shim/build.sh   # gcc-mingw-w64-i686, writes legacy/gspro-usb/LPTUSB.dll and legacy/xlink95-usb/XLUSB.dll
+sh firmware/build.sh            # Pro Micro: arduino-cli with core arduino:avr
+sh firmware-rp2350/build.sh     # RP2350-Plus: arduino-cli with the Arduino-Pico core (see firmware-rp2350/README.md)
+sh legacy/shim/build.sh         # gcc-mingw-w64-i686: LPTUSB.dll, XLUSB.dll and GSCCUSB.dll
 g++ -std=c++17 -o /tmp/lptsim tests/sim_firmware.cpp && /tmp/lptsim
+g++ -std=c++17 -O1 -o /tmp/sim2350 tests/sim_firmware_rp2350.cpp && /tmp/sim2350
 ```
 
-Shark Link and Xplorer Link (Windows, .NET 10 SDK):
+The programs (Windows, .NET 10 SDK):
 
 ```
 dotnet build apps/shark-link/SharkLink.sln -c Release
 dotnet build apps/xplorer-link/XplorerLink.sln -c Release
+dotnet build apps/xplorer64-link/Xplorer64Link.sln -c Release
 ```
 
 Recreating `GSPro USB.exe` from an original `GSPro Modded.exe`:
@@ -292,18 +375,23 @@ python tools/patch_exe.py "GSPro Modded.exe" "legacy/gspro-usb/GSPro USB.exe"
 
 ## Known limitations
 
-- Only V3 GameShark / Action Replay boards on the parallel port. Older boards
-  with a "Comms Link" card (Equalizer, V2) do not work yet.
-- Shark Link: the memory functions (memory window, trainer search, Test now)
-  are not yet tested on hardware.
-- Xplorer Link: uploading to 3.x / 4.x and Grab on 4.x are not yet tested on
-  hardware.
+- GameShark 2.x, the Equalizer and the Xplorer 64 need the RP2350-Plus
+  adapter; the Pro Micro cannot drive them.
+- Shark Link: Test now, the Equalizer upload and the extended firmware
+  commands (68h / 69h) are not yet tested on hardware. A flash that goes wrong
+  leaves a cartridge that does not start: have a recovery route ready.
+- Xplorer Link: Restore ROM, Dump BIOS, Grab on 4.x and some memory card
+  functions are not yet tested on hardware.
+- Xplorer64 Link: the in-game link is experimental and needs at least one
+  cheat on; the code list editor window is not yet tested.
 - GSPro USB: memory cards (the hidden Game Saves tab) and cartridge upgrade
-  (flashing) are not yet tested.
+  (flashing) are not yet tested. GSCC: only the code list download is tested.
 
 ## Rights
 
-GSPro / PSX Utilities is software by Datel. `MFC42.DLL` and `MSVCRT40.DLL` are
-by Microsoft. X-Link 95 is software by FCD. The firmware, Shark Link, Xplorer
-Link, the DLL shims, the scripts and the documentation in this repository are
-new.
+GSPro / PSX Utilities is software by Datel. GSCC is software by CMGSCCC.
+`MFC42.DLL` and `MSVCRT40.DLL` are by Microsoft. X-Link 95 is software by FCD.
+The Xplorer 64 research used X-Killer (Tim Schuerewegen) and the firmware dumps
+of [LibreShark/sharkdumps](https://github.com/LibreShark/sharkdumps). The
+firmware, Shark Link, Xplorer Link, Xplorer64 Link, the DLL shims, the scripts
+and the documentation in this repository are new.

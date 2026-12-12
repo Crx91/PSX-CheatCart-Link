@@ -1,29 +1,104 @@
 # Xplorer64 Link
 
 A Windows tool for the Xplorer 64 / Xploder 64 (N64 cheat cartridge by FCD for Blaze), in the layout
-and theme of [Xplorer Link](../xplorer-link). It talks to the cartridge through the same LPTUSB adapter
-(firmware `LPTUSB7` or later) and shares its adapter code (`LptUsbLink` in `XplorerLink.Core`) and its
-look (`Theme.cs` and the icon, linked from `../xplorer-link`).
+and theme of [Xplorer Link](../xplorer-link/README.md). It talks to the cartridge through the same
+LPTUSB adapter and shares its adapter code (`LptUsbLink` in `XplorerLink.Core`) and its look
+(`Theme.cs` and the icon, linked from `../xplorer-link`).
 
-Status: **ping, running uploaded code and ROM dump work** (Xplorer 64 v1.067e b2515 in its main
-menu, RP2350 adapter with firmware `LPTUSB9`: `run-test` 5 of 5 runs right; ROM dump 256 KB in 19 s (57 s before the reader ran cached; about 10 s with the 2 µs stable time),
-two dumps identical, all code equal to the b2515 dump; game dump of Super Mario 64 Shindou
-(NSMJ, 8 MB) in 9 min 30 s, header checksum matching (CIC 6102); the menu answers again afterwards).
-Reading from the cartridge needs `LPTUSB9` (see "Receiving: lost bits" below); with `LPTUSB7`/`8`
-only the ping is reliable.
+**Needs the RP2350-Plus adapter** with firmware `LPTUSB9`
+([`../../firmware-rp2350`](../../firmware-rp2350/README.md)). Reading from the cartridge depends on
+its Xplorer options `o` (see [Receiving: lost bits](#receiving-lost-bits-fixed-with-lptusb9)); with
+the Pro Micro (`LPTUSB7`) or `LPTUSB8` only the ping is reliable.
+
+Status: tested with an Xplorer 64 v1.067e b2515 in its main menu. Ping, running uploaded code, ROM
+dump (256 KB in about 10-19 s, two dumps identical), game dump (Super Mario 64 Shindou, 8 MB in
+9 min 30 s, header checksum matching), flashing an edited code list and back, and the in-game link
+with memory search on Super Mario 64 all work. The code list editor window is not yet tested.
+
+## Using it
+
+1. Switch on the N64 with the Xplorer 64 and stay in its own menu: the cartridge does not listen in
+   a game (until the in-game link is installed, see below).
+2. Start `Xplorer64Link.exe` and click **Connect**. The adapter is found automatically; a ping must
+   answer 36h.
 
 | Feature | Command | State |
 |---|---|---|
-| Connect: open the adapter, then a ping must answer 36h | `WW` | done, tested |
-| Ping (button / `xplorer64 ping [count]`): shows the answer byte and the time | `WW` | done, tested |
-| Run test (`xplorer64 run-test`): upload `N64Stubs.Test` with `X`, read what it sends | `WX` | done, tested (CLI only) |
-| Read memory (`xplorer64 read <addr> <len> [file]`): hex dump or file, any address `lw` can read | `WX` + reader | done, tested (CLI) |
-| Code list (button / `xplorer64 codelist <rom> [txt]`): show the game and code list of the cartridge or a ROM image, encrypted codes decrypted, export as text | – (reads the ROM) | done, tested (CLI on all known ROMs; window with the cartridge or a file) |
+| Connect, Ping (button / `xplorer64 ping [count]`): shows the answer byte and the time | `WW` | done, tested |
+| Code list (button / `xplorer64 codelist <rom> [txt]`): the game and code list of the cartridge or a ROM image, encrypted codes decrypted, export as text | – (reads the ROM) | done, tested |
 | Edit the code list (window / `xplorer64 codelist-build <rom> <txt> <out>`): add, rename, delete, move games, cheats, headings and codes; import/export text; save a new ROM image (only the list area changes) | – (PC only) | done; CLI tested (all known ROMs rebuild byte-identical through text), window not yet |
-| Flash an edited ROM image (Code list window: Flash to cartridge; `xplorer64 flash <image> [--yes]`, `verify-rom`, `upload-test`) | `U` | done, tested: CLI and window (flash + flash back, verified after RESET) |
+| Flash an edited ROM image (Code list window: **Flash to cartridge**; `xplorer64 flash`), see [Flashing](#flashing-u) | `U` | done, tested (flash + flash back, verified after RESET) |
+| Dump ROM (button / `xplorer64 dump-rom [file]`): the Xplorer 64's own 256 KB ROM, with the game list and codes | `WX` + reader | done, tested |
+| Dump game (button / `xplorer64 dump-game [file]`): the game cartridge behind the Xplorer, from B2000000h, checked with the header checksum | `WX` + reader | done, tested |
+| Read memory (`xplorer64 read <addr> <len> [file]`): in the menu, any address `lw` can read | `WX` + reader | done, tested (CLI) |
+| In-game link: **Install link** / **Test link**, read and write memory in a running game | `X` + hook | experimental, works (needs at least one cheat on) |
+| Memory search in a running game (main window, as in Xplorer Link) | in-game link | experimental, works (lives and coins found in Super Mario 64) |
 | Recover (`xplorer64 recover`): stop a reader left running by a killed read, back to the menu | `Q` | done, tested |
-| Dump game (button / `xplorer64 dump-game [file]`): the game cartridge behind the Xplorer, from B2000000h, checked with the header checksum | `WX` + reader | done, tested (CLI and button; 8 MB in 9.5 min, header checksum OK) |
-| Dump ROM (button / `xplorer64 dump-rom [file]`): the Xplorer 64's own 256 KB ROM, with the game list and codes | `WX` + reader | done, tested (CLI and button; Cancel returns to the menu) |
+| Run test (`xplorer64 run-test`): upload `N64Stubs.Test` with `X`, read what it sends | `WX` | done, tested (CLI only) |
+
+### In-game link and memory search
+
+The Xplorer 64 menu has no command to read memory in a game, so Xplorer64 Link adds its own: in the
+menu, **Install link** patches the menu in RAM; then start a game with **at least one cheat on**.
+At the game start the cartridge copies a small hook along with the cheats. **Test link** checks that
+the game answers. Nothing in the menu part of the ROM changes. Details are in
+[In-game link](#in-game-link-experimental-works-2026-12-12).
+
+The search is on the main window, laid out as in Xplorer Link: the possibilities list at the top
+(it also shows the last search offline, to copy codes), then "Search Operation" with Begin, Size
+(8 / 16 / 32 bit), Clear, Possibilities, Greater / Less / Equal / Different and Value / Ranged, and
+Refresh values. Right-click an address for Set Value (also on double-click), Copy Code and Copy
+Address. The search is kept in `%APPDATA%\Xplorer64Link\search`. Reading the full 4 MB RAM takes
+about 3.5 minutes; later steps read only the memory around the candidates left.
+
+## Projects
+
+- `src/Xplorer64Link.Core`: `Xplorer64Client` (the cartridge commands), `CodeList`, `CheatSearch`
+  and `N64Checksum`, on top of `LptUsbLink` from `../xplorer-link/src/XplorerLink.Core`.
+- `src/Xplorer64Link.App`: the WinForms app (`Xplorer64Link.exe`); settings and log in
+  `%APPDATA%\Xplorer64Link`.
+- `src/Xplorer64Link.Cli`: the command-line tool (`xplorer64.exe`):
+
+```
+xplorer64 [--port COM9] ping [count]
+xplorer64 [--port COM9] read <addr> <len> [file]
+xplorer64 [--port COM9] dump-rom [file]
+xplorer64 [--port COM9] dump-game [file]
+xplorer64 [--port COM9] recover
+xplorer64 codelist <rom.bin> [out.txt]
+xplorer64 codelist-build <rom.bin> <list.txt> <out.bin>
+xplorer64 [--port COM9] flash <image.bin> [--yes]       without --yes it only checks
+xplorer64 [--port COM9] upload-test <image.bin>         dry run of the flash transfer
+xplorer64 [--port COM9] verify-rom <image.bin>          compare the ROM with an image after RESET
+xplorer64 [--port COM9] ingame-install                  in the menu; then start a game
+xplorer64 [--port COM9] ingame-ping
+xplorer64 [--port COM9] ingame-read <addr> <len> [file]
+xplorer64 [--port COM9] ingame-write <addr> <hex bytes>
+xplorer64 [--port COM9] [--dir d] [--size 1|2|4] search-new [start len]
+xplorer64 [--port COM9] [--dir d] search <filter> [value]
+xplorer64 [--dir d] search-list [n]
+xplorer64 [--port COM9] run-test
+xplorer64 [--port COM9] probe-game-mode                 research
+```
+
+- `stubs/build_stubs.py`: assembles the N64 code uploaded with `X` (keystone-engine) into
+  `src/Xplorer64Link.Core/N64Stubs.g.cs`.
+
+Build: `dotnet build Xplorer64Link.sln -c Release` (.NET 10 SDK). Running it needs the .NET 10
+Desktop Runtime.
+
+## Research notes
+
+Sources: X-Killer v0.60 (Tim Schuerewegen, 12-01-2000), the only old PC tool that supports the
+Xplorer64 (X-Link 95 and the DOS X-Link have no N64 code at all), and the Xplorer64 firmware itself
+(the LibreShark dumps, disassembled; see [Firmware dumps](#firmware-dumps)).
+
+**In short:** the wire protocol is the PSX Xplorer's, but the Xplorer64 menu answers only three
+commands: `W` (ping, reply `6`), `U` (receive and flash a ROM) and `X` (receive and run code).
+It has no memory read, so X-Killer's backup, memory editor and game dump (which use `WG`) get no
+answer from a stock cartridge.
+
+### Ping and the opening `W`
 
 The N64 must be on with the Xplorer 64 in its own menu: the cartridge does not listen in a game.
 The ping sends `WW`, like X-Killer: the menu's command loop throws the first byte away and takes the
@@ -61,41 +136,6 @@ Before that fix two workarounds went in and stayed: the test code puts the data 
 first and the handshake in a second write after a pause (`put` in `stubs/build_stubs.py`; the pause
 can be shortened for speed), and `RunCode` tells "OK" and "CF" apart by the first byte only
 (4Fh/47h against 43h), in case bit 3 of a firmware-sent byte is lost.
-
-## Projects
-
-- `src/Xplorer64Link.Core`: `Xplorer64Client` (the cartridge commands), on top of `LptUsbLink`
-  from `../xplorer-link/src/XplorerLink.Core`.
-- `src/Xplorer64Link.App`: the WinForms app (`Xplorer64Link.exe`); settings and log in
-  `%APPDATA%\Xplorer64Link`.
-- `src/Xplorer64Link.Cli`: the command-line tool (`xplorer64.exe`):
-
-```
-xplorer64 [--port COM9] ping [count]
-xplorer64 [--port COM9] run-test
-xplorer64 [--port COM9] read <addr> <len> [file]
-xplorer64 [--port COM9] dump-game [file]
-xplorer64 [--port COM9] recover
-xplorer64 codelist <rom.bin> [out.txt]
-xplorer64 codelist-build <rom.bin> <list.txt> <out.bin>
-xplorer64 [--port COM9] dump-rom [file]
-```
-
-- `stubs/build_stubs.py`: assembles the N64 code uploaded with `X` (keystone-engine) into
-  `src/Xplorer64Link.Core/N64Stubs.g.cs`.
-
-Build: `dotnet build Xplorer64Link.sln`.
-
-## Research notes
-
-Sources: X-Killer v0.60 (Tim Schuerewegen, 12-01-2000), the only old PC tool that supports the
-Xplorer64 (X-Link 95 and the DOS X-Link have no N64 code at all), and the Xplorer64 firmware itself
-(the LibreShark dumps in `firmware/`, disassembled).
-
-**In short:** the wire protocol is the PSX Xplorer's, but the Xplorer64 menu answers only three
-commands: `W` (ping, reply `6`), `U` (receive and flash a ROM) and `X` (receive and run code).
-It has no memory read, so X-Killer's backup, memory editor and game dump (which use `WG`) get no
-answer from a stock cartridge.
 
 ### Link protocol: the same as the PSX Xplorer
 
@@ -482,7 +522,9 @@ be hit.
 
 ### Firmware dumps
 
-The six decoded dumps and five scrambled ones in `firmware/` come from
-[LibreShark/sharkdumps](https://github.com/LibreShark/sharkdumps) under `n64/firmware`
+The six decoded dumps and five scrambled ones used here come from
+[LibreShark/sharkdumps](https://github.com/LibreShark/sharkdumps) under `n64/firmware`. They are
+not in this repository (`firmware/` is in `.gitignore`): put them in `apps/xplorer64-link/firmware/`
+to follow along
 (`xplorer64-*.bin` = decoded, 256 KB; `*.scrambled.bin` = as on the chip), with a layout in
 `hexpats/patterns/imhex-xplorer64-rom-pattern.hexpat` (game list at 30000h, 6-byte codes).

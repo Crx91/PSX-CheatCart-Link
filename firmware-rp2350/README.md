@@ -3,17 +3,24 @@
 A port of `firmware/LPTUSB/LPTUSB.ino` (Pro Micro) to the Waveshare RP2350-Plus.
 Same serial protocol plus the Comms Link command `C` and the Xplorer options
 `o`. It answers `?` with `LPTUSB9` (`LPTUSB8` had `C` but not `o`; the Pro Micro
-answers `LPTUSB7`), so an app can tell what is there. Shark Link and Xplorer Link accept `LPTUSB7` or higher, and the legacy
+answers `LPTUSB7`), so an app can tell what is there. Shark Link and Xplorer
+Link accept `LPTUSB7` or higher, Xplorer64 Link needs `LPTUSB9`, and the legacy
 GSPro / GSCC / X-Link 95 shims only check for a minimum version. They all find
 the adapter by sending `?` to every COM port, so the different USB ID does not
 matter.
+
+What only this adapter can do:
+
+- **GameShark 2.0 - 2.4 and Datel Equalizer** in Shark Link (Comms Link, `C`).
+- **Xplorer 64** in Xplorer64 Link (Xplorer options, `o`).
 
 **Status:** tested on hardware with Shark Link (GameShark Pro 3.2) and Xplorer
 Link (Xplorer): all functions work, with the adapter found automatically. The
 code list download (58880 bytes) takes 2.0 s. The 3.3 V outputs are enough for
 both cartridges. The Comms Link command `C` is tested with a Datel Equalizer
 and a GameShark V2 (menu, memory card directory and save read, and memory read
-through the in-game link).
+through the in-game link). Xplorer64 Link with the `o` options is tested with
+an Xplorer 64 v1.067e (ROM and game dumps, flashing, in-game link).
 
 ## Wiring
 
@@ -68,7 +75,7 @@ commands arrive and during a transfer (`PIN_ACT_LED`, `LED_BLINK_MS`,
 
 ### Short ACK pulses (Comms Link / Equalizer / V2)
 
-The Pro Micro PCB catches ACK pulses shorter than 1 µs with a 74HC74. The
+An ISA Comms Link card catches ACK pulses shorter than 1 µs with a 74HC74. The
 RP2350's GPIO edge detectors latch such pulses in hardware (IO_BANK0 INTR, also
 with the interrupt disabled), so no flip-flop is needed. The firmware has
 `ackEdges()` / `ackEdgesClear()` for this, but no command uses them yet.

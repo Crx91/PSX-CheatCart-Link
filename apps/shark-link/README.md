@@ -1,11 +1,13 @@
 # Shark Link
 
 A modern Windows replacement for Datel's GSPro ("PSX Utilities"), for the
-PlayStation GameShark / Action Replay (Datel V3 boards). It talks to the
-cartridge through the LPTUSB adapter (firmware `LPTUSB7` or later: `../../firmware`
-for the Pro Micro, `../../firmware-rp2350` = `LPTUSB8` for the RP2350-Plus).
-It needs no patched exe, no DLL shim and no registry settings. Layout and
-workflow follow Xplorer Link (`../xplorer-link`).
+PlayStation GameShark / Action Replay (Datel V3 boards), and for the older
+GameShark 2.0 - 2.4 and Datel Equalizer. It talks to the cartridge through the
+LPTUSB adapter: the Pro Micro ([`../../firmware`](../../firmware), `LPTUSB7`)
+or the RP2350-Plus ([`../../firmware-rp2350`](../../firmware-rp2350/README.md),
+`LPTUSB9`). The V3 cartridges work with both; the 2.x and the Equalizer need
+the RP2350-Plus. It needs no patched exe, no DLL shim and no registry settings.
+Layout and workflow follow Xplorer Link ([`../xplorer-link`](../xplorer-link/README.md)).
 
 Status: all 18 GameShark ROM dumps and a real cartridge download parse and
 rebuild byte for byte offline. Tested on hardware with a GameShark Pro 3.2:
@@ -13,21 +15,25 @@ connecting, downloading the code list (the same list as GSPro gets) and
 uploading it (an edited list, still there after a console reset), and in
 a game memory read / write, the memory dump, Set value and the trainer search
 (a command starts within a few ms), the memory cards (list, read, write,
-delete, format, .mcd images; a game loads a save written this way) and the
-BIOS dump. Test now is not yet tested on hardware.
+delete, format, .mcd images; a game loads a save written this way), the
+BIOS dump and Flash ROM. Test now and the extended firmware commands (68h /
+69h) are not yet tested on hardware.
 
 A **GameShark 2.0 - 2.4** works too, through its 8-bit Comms Link (RP2350-Plus
 adapter, `LPTUSB8` or later): code list download and upload, memory, search and
-memory cards. Tested on hardware with a GameShark 2.2 and a Datel Equalizer; see
-[GameShark 2.0 - 2.4](#gameshark-20---24).
+memory cards. So does the **Datel Equalizer**, with the code list only from a
+running game. Tested on hardware with a GameShark 2.2 and a Datel Equalizer; see
+[GameShark 2.0 - 2.4](#gameshark-20---24) and [Datel Equalizer](#datel-equalizer).
 
 ## Which cartridges
 
-Code list download and upload over the cable work with the **Pro 3.1 and 3.2
-releases** only: GameShark Pro 3.1 / 3.2 and the Datel sister cartridges with
-the same 3.2 menu. This was found by unpacking the menu program of each ROM in
-`PSX cart roms\X_ROMS_extracted` (`ar3.enc` in the ROM's file table,
-LZARI-packed) and reading its command table:
+Over the V3 cable, code list download and upload work with the **Pro 3.1 and
+3.2 releases** only: GameShark Pro 3.1 / 3.2 and the Datel sister cartridges
+with the same 3.2 menu. The 2.0 - 2.4 and the Equalizer go through the Comms
+Link instead (see below). This was found by unpacking the menu program of each
+ROM dump (`ar3.enc` in the ROM's file table, LZARI-packed; see
+`tools/datel_lzari.py`) and reading its command table. The dumps themselves are
+not in this repository.
 
 | Release | Type / version sent by 66h | Main menu commands | Code list over the cable |
 |---|---|---|---|
@@ -42,6 +48,7 @@ LZARI-packed) and reading its command table:
 | GameShark 2.41, 2.42; Action Replay 2.8, 2.81; Pro Action Replay 2 2.5, 2.6; Game Buster 2.81; Equalizer 3.0, 3.1 | – | the menu does not answer the cable | no |
 | GameShark 2.0 - 2.4 | – | the Comms Link (`i` -> `d`, `n` -> `o`, then a command) | yes, through the boot update link (see below) |
 | GameShark 1.99 and the Action Replay / Game Buster / Equalizer releases with `psx..2.bin` | – | the Comms Link | no (not tried) |
+| Datel Equalizer "Version 1.0" (`equalizer.bin`) | – | the Comms Link | yes, from a running game (see [Datel Equalizer](#datel-equalizer)) |
 
 The Japanese list uses half-width katakana in its names (bytes A1h..DFh). Shark
 Link shows them as katakana and writes them to text files as the same single
@@ -185,8 +192,7 @@ and offline `sharklink romcrypt encrypt|decrypt <in> <out>`.
 ## Extended firmware (menu commands 68h and 69h)
 
 An extended GameShark Pro 3.2 firmware adds two menu commands (no game
-needed); see `docs/gs-pro3-custom-rom.md` in the repository. It is flashed with
-Flash ROM like any other image.
+needed). It is flashed with Flash ROM like any other image.
 
 - **68h, memory read in the main menu**: any address the PS1 sees, flash chip 1
   at 1F000000h included.
@@ -233,8 +239,8 @@ the upload the list is downloaded again and compared byte for byte.
 
 ## ROM formats
 
-Checked against the 18 dumps in `PSX cart roms\X_ROMS_extracted\gameshark`
-(`sharklink roundtrip <folder>`): every list is found and rebuilt byte for
+Checked against 18 GameShark ROM dumps (not in this repository; run
+`sharklink roundtrip <folder>` on your own): every list is found and rebuilt byte for
 byte, and so is the whole ROM image.
 
 | Release | Chip | List | Format |
@@ -308,7 +314,9 @@ sharklink roundtrip <rom or folder>...            offline test: parse and rebuil
 sharklink parse <rom.bin | codes.bin> <list.txt>
 sharklink check <in.txt> <out.txt>
 sharklink image <rom.bin> <list.txt> <out.bin>     ROM image with a new list (flash programmer)
+sharklink romcrypt encrypt|decrypt <in> <out>      offline: Datel .enc ROM image <-> plain dump
 sharklink [--port COM6] info
+sharklink [--port COM6] flash <rom.bin|rom.enc> yes [replace-codes]   main menu, Pro 3.0 - 3.2
 sharklink [--port COM6] download <codes.bin> [list.txt]
 sharklink [--port COM6] upload <list.txt | codes.bin>   (reads back and compares)
 sharklink [--port COM6] read <addr> <len> [file]         in a game
@@ -318,9 +326,13 @@ sharklink [--port COM6] cardread <slot> <name> <bytes> <file> | cardwrite <slot>
 sharklink [--port COM6] cardexists <slot> <name> | carddelete <slot> <name> | cardformat <slot> yes
 sharklink [--port COM6] cardscan <slot>                  names via 7Bh wildcards (slow, about 1 min per save)
 sharklink mcdlist <image.mcd> [rebuilt.mcd]              offline: the saves in a card image
-sharklink [--port COM9] v2dump <rom.bin>                 2.x, at power-on: read the ROM, show the list
-sharklink [--port COM9] v2flash <list.txt | rom.bin>     2.x, at power-on: write the changed list pages
+sharklink [--port COM6] v2dump <rom.bin>                 2.x, at power-on: read the ROM, show the list
+sharklink [--port COM6] v2flash <list.txt | rom.bin>     2.x, at power-on: write the changed list pages
 ```
+
+For debugging: `trace` (log every step of getting in step), `tracegame` (time
+the handshakes in a game) and `v2prog <file>` (save the program that is loaded
+into a 2.x, for a disassembler; base 80100000h).
 
 ## Build
 
@@ -334,7 +346,8 @@ dotnet build -c Release
 
 - Close GSPro first. Only one program can open the adapter's COM port.
 - Code list transfers need the main menu and a Pro 3.1 or 3.2 release
-  (version 12Fh or newer), or a 2.0 - 2.4 at power-on (boot update link).
+  (version 12Fh or newer), a 2.0 - 2.4 at power-on or in a game (boot update
+  link), or an Equalizer in a game.
 - Memory reads and writes need a running game; the game stops while a block
   is transferred (about 4 KB per second).
 - Cancel stops between two commands, so the cartridge stays in step. A code
