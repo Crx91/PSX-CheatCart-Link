@@ -67,6 +67,7 @@ new list, for a flash programmer.
 | Whole-card .mcd images, built from and written as saves (not a raw copy) | 73h, 74h, 78h, 7Ah | done |
 | Dump BIOS (512 KB, version and CRC-32) and the BIOS version in Cart Info (in a game) | 01h | done |
 | Flash a new ROM (Pro 3.0 - 3.2, main menu), see [Flash ROM](#flash-rom) | 67h | done |
+| Extended firmware only: memory read in the main menu (Dump BIOS, Cart Info, Dump ROM, ROM backup before a flash), see [Extended firmware](#extended-firmware-menu-commands-68h-and-69h) | 68h, 69h | done (not yet tested on hardware) |
 
 ## Memory cards
 
@@ -162,24 +163,66 @@ GameShark Pro 3.2 and with the Action Replay Pro (UK) 3.2 ROM.
   takes everything else from the image. No: the list in the image replaces
   them.
 - On a Pro 3.1 / 3.2 the code list is downloaded into
-  `%APPDATA%\SharkLink\backups` first (`codes_before_flash_*`). The ROM itself
-  cannot be backed up over the cable (see [Backups](#backups)).
+  `%APPDATA%\SharkLink\backups` first (`codes_before_flash_*`). With the
+  [extended firmware](#extended-firmware-menu-commands-68h-and-69h) the ROM is
+  saved first too (`%APPDATA%\SharkLink\rom\rom_before_flash_*.bin`, 384 KB;
+  chip 1 only with 68h only). Datel's own firmware cannot give out its ROM (see
+  [Backups](#backups)).
 - The cartridge receives the image (about a minute), checks the sum, decrypts
-  it, writes and verifies each flash chip and resets. Shark Link waits for the
-  new main menu and shows the new version; with Keep codes it compares the list
-  with the backup.
+  it, writes and verifies each flash chip and resets. Shark Link waits up to
+  45 s for the new main menu (the first 15 s without touching the cable) and shows the new version; with Keep codes it
+  compares the list with the backup.
+- After this restart the menu often does not answer the cable until the PS1 is
+  switched off and on (seen on a Pro 3.2; the restart after Upload Codes does
+  answer). Shark Link then says so and disconnects: switch the PS1 off and on,
+  click Connect, and with Keep codes check the list with Download Codes.
 
 A flash that goes wrong leaves a cartridge that does not start. Have a recovery
 route ready before flashing, such as Unirom or a flash programmer. The CLI has
 the same functions: `sharklink flash <rom.bin|rom.enc> yes [replace-codes]`,
 and offline `sharklink romcrypt encrypt|decrypt <in> <out>`.
 
+## Extended firmware (menu commands 68h and 69h)
+
+An extended GameShark Pro 3.2 firmware adds two menu commands (no game
+needed); see `docs/gs-pro3-custom-rom.md` in the repository. It is flashed with
+Flash ROM like any other image.
+
+- **68h, memory read in the main menu**: any address the PS1 sees, flash chip 1
+  at 1F000000h included.
+- **69h, flash chip 2**: chip 2 is not at an address of its own; it replaces
+  chip 1 in the same window when the cartridge's latch (1F060030h, bit 1) says
+  so. The cartridge switches itself (interrupts off, the reading loop in RAM)
+  and is back on chip 1 afterwards. The value is an offset inside chip 2
+  (0 - 3FFFFh), never SRAM or a register at 1F040000h.
+
+```
+G/T, 68h; address32 (MSB first) -> magic 534C4B31h "SLK1"; length32 -> 0;
+length x (0 -> data); 0 x 4 -> 32-bit sum of the data
+G/T, 69h; offset32 in chip 2    -> magic 534C4B32h "SLK2"; then the same
+```
+
+The cartridge stays in its main menu afterwards. Shark Link tries 68h / 69h only when
+a function needs it in the main menu, and remembers the answer until
+Disconnect. A cartridge with Datel's firmware does not answer the address (a
+firmware with 68h only does not answer 69h): then Shark Link sends nothing
+more, gets in step again and behaves as before.
+
+- **Dump BIOS** works in the main menu too (512 KB from BFC00000h; about 13 s).
+- **Cart Info** reads the BIOS version in the main menu too.
+- **Dump ROM...** (Control, under Flash ROM) saves the ROM into
+  `%APPDATA%\SharkLink\rom`, with its CRC-32: chip 1 (68h, 256 KB from
+  1F000000h: boot code, menu, code list) and chip 2 (69h, 128 KB), together the
+  384 KB image Flash ROM takes (about 16 s). With 68h only, chip 1 alone is
+  saved, and Shark Link says it is not a whole image.
+- **Flash ROM** saves the ROM this way before it sends the new image.
+
 ## Backups
 
-The GameShark does not give out its own ROM: in a game, reads of
+Datel's firmware does not give out its own ROM: in a game, reads of
 1F000000h..1F03FFFFh are answered with RAM from 80010000h, and the main menu
-has no memory read at all. A full ROM backup over the cable is therefore not
-possible. Instead, every upload first downloads the list that is on the
+has no memory read at all. A ROM backup over the cable therefore needs the
+[extended firmware](#extended-firmware-menu-commands-68h-and-69h). For the code list, every upload first downloads the list that is on the
 cartridge and keeps it, exactly as it came, in `%APPDATA%\SharkLink\backups`
 (`codes_before_upload_*.bin`, plus a `.txt` copy). That is everything an upload
 replaces. **Backups...** in the main window opens such a file as the working

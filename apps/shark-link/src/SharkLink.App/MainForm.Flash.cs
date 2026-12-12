@@ -71,7 +71,8 @@ internal sealed partial class MainForm
                 $"{(canCheck ? "2" : "1")}. The image is sent (about a minute); the cartridge decrypts it and writes both flash chips.{nl}" +
                 $"{(canCheck ? "3" : "2")}. The cartridge restarts the PS1; Shark Link waits for the new main menu" +
                 (canCheck && keep ? " and compares the code list with the backup." : ".") + nl + nl +
-                $"The cartridge's own ROM cannot be read over the cable, so there is no backup of it. If the write fails " +
+                $"With the extended firmware (menu commands 68h / 69h) the ROM is saved first as a backup. Datel's own " +
+                $"firmware cannot give out its ROM: then there is no backup of it. If the write fails " +
                 $"or the new ROM does not start, the upgrade receiver is gone too: then only Unirom or a flash programmer " +
                 $"can bring the cartridge back.{nl}{nl}" +
                 $"Do NOT switch the PS1 off and do NOT unplug the adapter until Shark Link says it is done.",
@@ -85,6 +86,7 @@ internal sealed partial class MainForm
             if (g.GetMode(ct) != CartMode.Menu)
                 throw new SharkException("The cartridge is not in its main menu. Reset the PS1 to the menu and try again.");
             g.GetInfo(ct);
+            string? romBackup = BackupRomBeforeFlash(g, p, ct);
             int step = 1;
             byte[]? old = null;
             string? backup = null;
@@ -107,10 +109,18 @@ internal sealed partial class MainForm
                 _ => $"Step {s}/{steps}: the cartridge writes its flash (do not switch off)...",
             }), ct);
 
-            StatusFromWorker($"Step {steps}/{steps}: the cartridge restarts the PS1; waiting for its main menu...");
+            StatusFromWorker($"Step {steps}/{steps}: the cartridge restarts the PS1; waiting 15 s without touching the cable, then connecting...");
+            // after its own restart the cartridge's menu often does not answer the cable until the PS1 is switched
+            // off and on (seen with Pro 3.2 firmwares; after 7Ch the same restart does answer): wait a short while only
             string? menuProblem = null;
-            try { g.WaitForMenu(TimeSpan.FromSeconds(120), CancellationToken.None); }
-            catch (SharkException) { menuProblem = "The new ROM was written, but its main menu did not answer within 2 minutes."; }
+            // nothing on the cable for 15 s while the cartridge restarts (a stray nibble during its start may block
+            // the cable until the PS1 is switched off and on), then about 30 s of tries
+            try { g.WaitForMenu(TimeSpan.FromSeconds(45), CancellationToken.None, quiet: TimeSpan.FromSeconds(15)); }
+            catch (SharkException)
+            {
+                menuProblem = "The new ROM was written and checked by the cartridge, but after its restart the cartridge does not answer " +
+                              "the cable. That is normal for some cartridges after a flash.";
+            }
             var now = menuProblem is null ? g.Info : null;
             bool? listSame = null;
             string? after = null;
@@ -123,15 +133,19 @@ internal sealed partial class MainForm
             }
             return () =>
             {
-                ShowCart();
+                if (menuProblem is null) ShowCart();
+                else SetDisconnected("Not connected: switch the PS1 off and on, then Connect");
                 string result = menuProblem ?? $"Flashed: the cartridge now reports {now?.Summary}.";
                 if (listSame == true) result += " The code list is the same as before.";
                 if (listSame == false) result += $" The code list differs from the backup (saved as {Path.GetFileName(after)}).";
                 SetStatus(result);
                 MessageBox.Show(this,
-                    result + (backup is null ? "" : $"{nl}{nl}Backup of the old code list:{nl}{backup}") +
-                    (menuProblem is null ? "" : $"{nl}{nl}Look at the TV: if the cartridge's intro or menu shows, click Connect. " +
-                                                "If the screen stays black, the cartridge needs Unirom or a programmer."),
+                    result + (romBackup is null ? "" : $"{nl}{nl}Backup of the old ROM:{nl}{romBackup}") +
+                    (backup is null ? "" : $"{nl}{nl}Backup of the old code list:{nl}{backup}") +
+                    (menuProblem is null ? "" :
+                        $"{nl}{nl}Switch the PS1 off and on, wait for the cartridge's main menu and click Connect." +
+                        (keep && backup is not null ? " Then use Download Codes to check the code list." : "") +
+                        $"{nl}{nl}If the screen stays black after switching on, the cartridge needs Unirom or a programmer."),
                     "Flash ROM", MessageBoxButtons.OK, menuProblem is null && listSame != false ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             };
         }, encrypted.Length);

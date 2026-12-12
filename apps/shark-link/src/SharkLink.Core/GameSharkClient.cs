@@ -88,6 +88,8 @@ public sealed class GameSharkClient : Cartridge
     private const byte CmdUpgrade = 0x67;      // menu: whole ROM upgrade (encrypted image), Pro 3.0 - 3.2
     private const byte CmdUploadCodes = 0x7C;  // menu: len32, data, sum32 -> 2 = flash written, 1 = sum error
     private const byte CmdDownloadCodes = 0x7D;// menu: -> len32, data, sum32
+    private const byte CmdMenuRead = 0x68;     // menu, extended firmware only: addr32 -> "SLK1", len32, data, sum32
+    private const byte CmdChip2Read = 0x69;    // menu, extended firmware only: offset32 in chip 2 -> "SLK2", len32, data, sum32
     private const byte CmdCardRead = 0x73;     // menu: name[20], slot, len32 -> len bytes of the file (no status)
     private const byte CmdCardDir = 0x74;      // menu: slot -> the saves on that card (BIOS firstfile / nextfile)
     private const byte CmdCardWrite = 0x78;    // menu: name[20], slot, len32, data -> 0 = written, 1-3 = error
@@ -165,10 +167,13 @@ public sealed class GameSharkClient : Cartridge
     /// at BFC00000h), so it does not answer until its main menu is back. Waits for that, up to
     /// <paramref name="timeout"/>, then reads mode and info again.
     /// </summary>
-    public void WaitForMenu(TimeSpan timeout, CancellationToken ct = default)
+    /// <param name="quiet">how long nothing is put on the cable first (data lines at rest): after a flash the menu
+    /// may block the cable for good when it sees a stray nibble while it starts (see Flash ROM)</param>
+    public void WaitForMenu(TimeSpan timeout, CancellationToken ct = default, TimeSpan? quiet = null)
     {
         var until = DateTime.UtcNow + timeout;
-        Thread.Sleep(2000);                    // let the restart begin, so the old menu does not answer
+        _link.WriteRegister(0, 0);             // data lines at rest, no strobe
+        Thread.Sleep(quiet ?? TimeSpan.FromSeconds(2));   // let the restart begin, so the old menu does not answer
         while (true)
         {
             ct.ThrowIfCancellationRequested();
@@ -516,6 +521,103 @@ public sealed class GameSharkClient : Cartridge
         {
             _link.IdleTimeoutMs = idle;
         }
+    }
+
+    /// <summary>The answer of an extended firmware to the address of 68h: "SLK1".</summary>
+    public const uint MenuReadMagic = 0x534C4B31;
+
+    /// <summary>Flash chip 1 as the PS1 sees it (boot, menu, code list): what <c>Dump ROM</c> reads through 68h.</summary>
+    public const uint RomChip1Address = 0x1F000000;
+    public const int RomChip1Size = 0x40000;
+
+    /// <summary>The answer of an extended firmware to the offset of 69h: "SLK2".</summary>
+    public const uint Chip2ReadMagic = 0x534C4B32;
+
+    /// <summary>The part of flash chip 2 in a 384 KB image (file offset 40000h): what 69h reads for Dump ROM.</summary>
+    public const int RomChip2Size = 0x20000;
+
+    /// <summary>Whether the cartridge knows 69h (flash chip 2 in the main menu): null until the first try.</summary>
+    public bool? SupportsChip2Read { get; private set; }
+
+    /// <summary>
+    /// Whether the cartridge knows 68h (memory read in the main menu): null until the first try on this
+    /// connection, then remembered. Only an extended Pro 3.2 firmware has it; Datel's menus do not.
+    /// </summary>
+    public bool? SupportsMenuRead { get; private set; }
+
+    /// <summary>The message when the cartridge does not know 68h.</summary>
+    public const string MenuReadRefusal =
+        "This cartridge cannot read memory in its main menu: that needs the extended GameShark Pro 3.2 firmware " +
+        "(menu command 68h). Datel's own firmware reads memory only while a game runs.";
+
+    /// <summary>
+    /// 68h (main menu, extended Pro 3.2 firmware): reads memory without a game, checked with a 32-bit sum.
+    /// <code>
+    ///   G/T, 68h; address32 (MSB first) -> magic 534C4B31h "SLK1"; length32 -> 0; length x (0 -> data); 0 x 4 -> sum32
+    /// </code>
+    /// A cartridge with Datel's firmware goes back to its menu loop after 68h and does not answer the address:
+    /// then nothing more is sent, the link gets in step again and <see cref="MenuReadRefusal"/> is thrown.
+    /// The cartridge stays in its main menu afterwards (no resume needed).
+    /// </summary>
+    public byte[] ReadMemoryMenu(uint address, int length, IProgress<int>? progress = null, CancellationToken ct = default)
+    {
+        if (SupportsMenuRead == false) throw new SharkException(MenuReadRefusal);
+        var data = MenuRead(CmdMenuRead, MenuReadMagic, address, length, progress, ct, out bool known);
+        SupportsMenuRead = known;
+        return data ?? throw new SharkException(MenuReadRefusal);
+    }
+
+    /// <summary>The message when the cartridge does not know 69h.</summary>
+    public const string Chip2ReadRefusal =
+        "This cartridge's firmware cannot read flash chip 2 (menu command 69h); only chip 1 can be read.";
+
+    /// <summary>
+    /// 69h (main menu, extended Pro 3.2 firmware): reads flash chip 2, as 68h but with an offset inside chip 2
+    /// (0 - 3FFFFh) and the magic 534C4B32h "SLK2". The cartridge switches chips itself (interrupts off, the
+    /// reading loop in RAM) and is back on chip 1 in its main menu afterwards. A firmware with 68h only goes back
+    /// to its menu loop: then <see cref="Chip2ReadRefusal"/> is thrown.
+    /// </summary>
+    public byte[] ReadChip2(uint offset, int length, IProgress<int>? progress = null, CancellationToken ct = default)
+    {
+        if (SupportsChip2Read == false) throw new SharkException(Chip2ReadRefusal);
+        var data = MenuRead(CmdChip2Read, Chip2ReadMagic, offset, length, progress, ct, out bool known);
+        SupportsChip2Read = known;
+        return data ?? throw new SharkException(Chip2ReadRefusal);
+    }
+
+    /// <summary>
+    /// 68h / 69h: G/T, command; value32 -> magic; length32 -> 0; length x data; sum32. Returns null (and
+    /// <paramref name="known"/> false) when the cartridge does not answer the value with the magic: then nothing
+    /// more is sent and the link gets in step again.
+    /// </summary>
+    private byte[]? MenuRead(byte cmd, uint expected, uint value, int length, IProgress<int>? progress, CancellationToken ct, out bool known)
+    {
+        if (length <= 0) throw new ArgumentOutOfRangeException(nameof(length));
+        ct.ThrowIfCancellationRequested();
+        Command(cmd);
+        uint magic = 0;
+        bool answered = true;
+        foreach (var b in new[] { (byte)(value >> 24), (byte)(value >> 16), (byte)(value >> 8), (byte)value })
+        {
+            int r = _link.TryExchange(b, LptUsbLink.StepTimeoutMs);
+            if (r < 0) { answered = false; break; }
+            magic = magic << 8 | (uint)r;
+        }
+        Log?.Invoke(answered ? $"{cmd:X2}h: magic {magic:X8}" : $"{cmd:X2}h: no answer");
+        if (!answered || magic != expected)
+        {
+            known = false;
+            try { Synchronize(ct); } catch (SharkException) { /* the next command gets in step itself */ }
+            return null;
+        }
+        known = true;
+        Exchange32((uint)length);
+        var data = _link.Receive(length, progress);
+        uint sum = Exchange32(0);
+        uint mine = Sum32(data);
+        if (sum != mine)
+            throw new SharkException($"Checksum error while reading memory in the main menu (cartridge {sum:X8}h, received {mine:X8}h). Try again.");
+        return data;
     }
 
     /// <summary>The upgrade command 67h is in the menus of the Pro 3.0 - 3.2 releases (version 12Ch and up).</summary>

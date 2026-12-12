@@ -63,6 +63,7 @@ internal sealed partial class MainForm : Form
     private readonly FireButton _editCheatsButton = new() { Text = "Edit Cheats" };
     private readonly FireButton _uploadButton = new() { Text = "Upload Codes" };
     private readonly FireButton _flashButton = new() { Text = "Flash ROM..." };
+    private readonly FireButton _romButton = new() { Text = "Dump ROM..." };
     private readonly FireButton _downloadButton = new() { Text = "Download Codes", Width = 120 };
 
     private readonly FireProgress _progress = new();
@@ -167,6 +168,7 @@ internal sealed partial class MainForm : Form
         control.SetBounds(18, 494, 684, 100);
         AddTo(control, _stateButton, 14, 26);
         AddTo(control, _flashButton, 148, 26);
+        AddTo(control, _romButton, 148, 62);           // under Flash ROM
         AddTo(control, _editCheatsButton, 282, 26);
         AddTo(control, _uploadButton, 416, 26);
         AddTo(control, _downloadButton, 550, 26);
@@ -186,7 +188,8 @@ internal sealed partial class MainForm : Form
         _tips.SetToolTip(_editCheatsButton, "View and edit the code list (kept on this PC, also works offline)");
         _tips.SetToolTip(_uploadButton, "Write the code list from Edit Cheats to the GameShark (main menu). The list on the cartridge is backed up first.");
         _tips.SetToolTip(_memButton, "Read and write memory as a hex dump (a game must be running)");
-        _tips.SetToolTip(_biosButton, "Read the PS1 BIOS (512 KB from BFC00000h) and save it as a file, with its version and CRC-32 (a game must be running)");
+        _tips.SetToolTip(_biosButton, "Read the PS1 BIOS (512 KB from BFC00000h) and save it as a file, with its version and CRC-32. " +
+                                        "A game must be running; a Pro with the extended firmware (menu command 68h) also reads it in the main menu");
         _tips.SetToolTip(_cardButton, "The saves on both memory cards: copy, export, import, delete, format (main menu)");
         _tips.SetToolTip(_infoButton, "Cartridge type and version (main menu)");
         _tips.SetToolTip(_stateButton, "Is the GameShark in its main menu or in a game?");
@@ -217,6 +220,9 @@ internal sealed partial class MainForm : Form
         _editCheatsButton.Click += (_, _) => ShowCheats();
         _uploadButton.Click += async (_, _) => await UploadCodesAsync();
         _flashButton.Click += async (_, _) => await FlashRomAsync();
+        _romButton.Click += async (_, _) => await DumpRomAsync();
+        _tips.SetToolTip(_romButton, "Save the cartridge's ROM as a backup: flash chip 1 (menu command 68h) and chip 2 (69h), together the 384 KB " +
+                                     "image Flash ROM takes. Main menu, Pro with the extended firmware only");
         _tips.SetToolTip(_flashButton, "Write a whole new ROM onto a Pro 3.0 - 3.2 (main menu, command 67h): a .bin dump or an .enc upgrade file");
         _cancelButton.Click += (_, _) => _cts?.Cancel();
 
@@ -318,6 +324,7 @@ internal sealed partial class MainForm : Form
         _infoButton.Enabled &= _client is GameSharkClient;
         _downloadButton.Enabled = _uploadButton.Enabled = !_busy && any;
         _flashButton.Enabled = !_busy && _client is GameSharkClient { Info.Version: >= GameSharkClient.MinUpgradeVersion };
+        _romButton.Enabled = !_busy && _client is GameSharkClient { SupportsMenuRead: not false };
         if (_client?.Info is { SupportsCodeList: false })   // only Pro 3.1 and 3.2 have the code list commands
             _downloadButton.Enabled = _uploadButton.Enabled = false;
         _memButton.Enabled = true;              // the window itself also works offline
@@ -492,9 +499,28 @@ internal sealed partial class MainForm : Form
         await RunAsync("Reading the cartridge details", (cart, _, ct) =>
         {
             var c = (GameSharkClient)cart;
-            // the BIOS version: in a game two short reads (the menu has no memory read), else the last one read
+            // the BIOS version: two short reads in a game, or in the menu with the extended firmware (68h);
+            // else the last one read
             bool fresh = false;
-            if (c.GetMode(ct) == CartMode.Menu) c.GetInfo(ct);
+            if (c.GetMode(ct) == CartMode.Menu)
+            {
+                c.GetInfo(ct);
+                // the extended firmware (68h) reads memory in the menu too
+                if (c.SupportsMenuRead != false)
+                {
+                    try
+                    {
+                        var date = c.ReadMemoryMenu(PsxBios.DateAddress, 4, null, ct);
+                        var tail = c.ReadMemoryMenu(PsxBios.TailAddress, PsxBios.TailLength, null, ct);
+                        Settings.LastBios = BiosText(PsxBios.Identify(date, tail), null);
+                        fresh = true;
+                    }
+                    catch (SharkException) when (c.SupportsMenuRead == false)
+                    {
+                        // Datel's firmware: keep the BIOS read last time in a game
+                    }
+                }
+            }
             else if (c.Mode == CartMode.Game)
             {
                 var parts = c.ReadMemory([(PsxBios.DateAddress, 4), (PsxBios.TailAddress, PsxBios.TailLength)], null, ct);
@@ -530,8 +556,22 @@ internal sealed partial class MainForm : Form
         string path = dlg.FileName;
         await RunAsync("Reading the PS1 BIOS (512 KB)", (c, p, ct) =>
         {
-            RequireGame(c, ct);
-            var bios = c.ReadMemory(PsxBios.Base, PsxBios.Size, p, ct);
+            byte[] bios;
+            if (c is GameSharkClient g && g.GetMode(ct) == CartMode.Menu)
+            {
+                // the main menu reads memory only with the extended firmware (68h)
+                try { bios = g.ReadMemoryMenu(PsxBios.Base, PsxBios.Size, p, ct); }
+                catch (SharkException) when (g.SupportsMenuRead == false)
+                {
+                    throw new SharkException("No game is running. Start the game from the GameShark menu first: Datel's firmware " +
+                                             "reads memory only in a game (the extended firmware, menu command 68h, also reads it in the main menu).");
+                }
+            }
+            else
+            {
+                RequireGame(c, ct);
+                bios = c.ReadMemory(PsxBios.Base, PsxBios.Size, p, ct);
+            }
             var info = PsxBios.Identify(bios);       // throws when the date is not a date: not a BIOS
             uint crc = PsxBios.Crc32(bios);
             File.WriteAllBytes(path, bios);

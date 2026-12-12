@@ -373,8 +373,16 @@ try
             sw.Restart();
             gs.UpgradeRom(enc, keep, progress, st => Console.WriteLine($"\r{st}..."), cts.Token);
             Console.WriteLine($"\rupgraded OK in {sw.Elapsed.TotalSeconds:F0} s; waiting for the restart...");
-            gs.WaitForMenu(TimeSpan.FromSeconds(120), cts.Token);
-            Console.WriteLine($"back in the main menu: {gs.Info?.Summary} (version {gs.Info?.Version:X3}h)");
+            try
+            {
+                gs.WaitForMenu(TimeSpan.FromSeconds(45), cts.Token, quiet: TimeSpan.FromSeconds(15));
+                Console.WriteLine($"back in the main menu: {gs.Info?.Summary} (version {gs.Info?.Version:X3}h)");
+            }
+            catch (SharkException)
+            {
+                Console.WriteLine("the cartridge does not answer after its restart (normal for some cartridges after a flash): " +
+                                  "switch the PS1 off and on and connect again");
+            }
             break;
         }
 
