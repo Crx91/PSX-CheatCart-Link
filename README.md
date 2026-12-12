@@ -224,6 +224,29 @@ The tab then appears next to the others (once per session). This has not been
 tested with the adapter yet, so try it with a memory card that holds nothing
 important.
 
+### GSCC (Game Software Code Creator)
+
+GSCC 1.10.101 (CMGSCCC, 2001) talks to the GameShark itself with `in`/`out`
+instructions and needs the TotalIO driver for that, which no longer loads on
+Windows 11. `gscc USB.exe` is the original `gscc.exe` with its `SHELL32.dll`
+import renamed to `GSCCUSB.dll`:
+
+```
+python tools/patch_exe.py gscc.exe "gscc USB.exe"
+```
+
+1. Flash the firmware.
+2. Put `gscc USB.exe`, `GSCCUSB.dll` and `LPTUSB.ini` (from `legacy/gscc-usb/`)
+   next to the original `gscc.exe` (it needs its `gscc.hlp`).
+3. Start `gscc USB.exe`. In File → Configuration set **PSX ROM Type** to
+   **GS 3.XX** and **LPT Port** to **378**, and save.
+
+`GSCCUSB.dll` replaces GSCC's own inp/outp helpers, reports TotalIO as running
+(so no driver is installed), and lets the Pro Micro do GSCC's byte handshake
+(`'X'`), like GSPro USB. Tested on a GameShark Pro 3.2: downloading the code
+list (106 KB text, about 90 s). Uploading, the memory functions and the memory
+card manager are not yet tested.
+
 ### X-Link 95
 
 FCD's X-Link 95 (freeware) for the Xplorer, patched to use the adapter.
