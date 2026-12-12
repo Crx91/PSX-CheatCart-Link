@@ -1,0 +1,8 @@
+LIBRARY GSCCUSB.dll
+EXPORTS
+    SHBrowseForFolderA = shell32.SHBrowseForFolderA
+    SHGetPathFromIDListA = shell32.SHGetPathFromIDListA
+    ShellExecuteA = shell32.ShellExecuteA
+    ShellExecuteW = shell32.ShellExecuteW
+    _inp = lpt_inp
+    _outp = lpt_outp

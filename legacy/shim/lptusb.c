@@ -34,6 +34,8 @@ static HANDLE g_thread;
 static volatile LONG g_stop;
 static int g_rpmHooked;
 static int g_xlinkHooked;    /* X-Link 95 _inp/_outp patched */
+static int g_gsccHooked;     /* GSCC inp/outp patched */
+static int g_gsccFastHooked; /* GSCC byte functions redirected to 'X' */
 /* last known register values (data, status, control) */
 static unsigned char g_shadow[3] = { 0x00, 0x7F, 0xCC };
 
@@ -321,6 +323,9 @@ static void start_once(void)
                     g_fastHooked ? "active" : "not active", g_block);
             fprintf(g_log, "# X-Link 95 port hooks: %s\n",
                     g_xlinkHooked ? "active" : "not active");
+            fprintf(g_log, "# GSCC port hooks: %s, GSCC fast mode: %s\n",
+                    g_gsccHooked ? "active" : "not active",
+                    g_gsccFastHooked ? "active" : "not active");
         }
     }
     g_thread = CreateThread(NULL, 0, flush_thread, NULL, 0, NULL);
@@ -407,12 +412,22 @@ typedef int (__cdecl *GSFN)(int);
 
 static int g_warnedFw;
 
-static int fast_xchg(int b, unsigned char tmo)
+/* status of fast_xchg_ex */
+#define FX_OK       1    /* reply received */
+#define FX_TIMEOUT  0    /* the cartridge did not answer within tmo */
+#define FX_ERROR   -1    /* no adapter / firmware too old / USB error */
+#define FX_ABORTED  2    /* *abortFlag was set while waiting */
+
+/* One byte exchange through the firmware ('X' byte tmo). With abortFlag,
+   an infinite wait (tmo 0) is cancelled (0x1B to the firmware) as soon as
+   the program sets that flag. */
+static int fast_xchg_ex(int b, unsigned char tmo, volatile LONG *abortFlag, int *status)
 {
     unsigned char cmd[3], r[2];
-    int have = 0, result = 0, sentAbort = 0;
+    int have = 0, result = 0, sentAbort = 0, userAbort = 0;
     DWORD start;
 
+    if (status) *status = FX_ERROR;
     EnterCriticalSection(&g_cs);
     start_once();
     send_flush_locked();
@@ -437,10 +452,17 @@ static int fast_xchg(int b, unsigned char tmo)
                 have += (int)n;
                 if (n) continue;
                 waited = GetTickCount() - start;
-                if (tmo && waited > 4u * tmo + 1000 + 20u * (DWORD)g_sOutstanding) {
+                if (abortFlag && *abortFlag && !sentAbort) {
+                    unsigned char esc = 0x1B;
+                    log_text("X: aborted by the program");
+                    sentAbort = 1;
+                    userAbort = 1;
+                    start = GetTickCount() - INFINITE_GIVEUP;   /* allow 2 s for the reply */
+                    if (!com_write(g_com, &esc, 1)) com_close();
+                } else if (tmo && waited > 4u * tmo + 1000 + 20u * (DWORD)g_sOutstanding) {
                     log_text("X: no reply from adapter");
                     com_close();
-                } else if (!tmo && !sentAbort && waited > INFINITE_GIVEUP) {
+                } else if (!tmo && !abortFlag && !sentAbort && waited > INFINITE_GIVEUP) {
                     unsigned char esc = 0x1B;
                     log_text("X: cartridge not responding for 30 s, aborted");
                     sentAbort = 1;
@@ -449,7 +471,13 @@ static int fast_xchg(int b, unsigned char tmo)
                     com_close();
                 }
             }
-            if (have == 2) { result = r[0]; g_sOutstanding = 0; }
+            if (have == 2) {
+                result = r[0];
+                g_sOutstanding = 0;
+                if (status) *status = userAbort ? FX_ABORTED : (r[1] ? FX_OK : FX_TIMEOUT);
+            } else if (status && userAbort) {
+                *status = FX_ABORTED;
+            }
             if (g_log) {
                 LARGE_INTEGER now;
                 QueryPerformanceCounter(&now);
@@ -462,6 +490,11 @@ static int fast_xchg(int b, unsigned char tmo)
     }
     LeaveCriticalSection(&g_cs);
     return result;
+}
+
+static int fast_xchg(int b, unsigned char tmo)
+{
+    return fast_xchg_ex(b, tmo, NULL, NULL);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1199,6 +1232,234 @@ static void install_xlink_hooks(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* GSCC - Game Software Code Creator 1.10.101 (gscc.exe, CMGSCCC 2001)  */
+/* gscc.exe has its own inp/outp helpers (in al,dx / out dx,al) and     */
+/* uses the TotalIO driver to be allowed to run them on Windows NT.     */
+/* The helpers are patched with a jmp to ours, and the TotalIO service  */
+/* is reported as running, so the driver is never installed.            */
+/* The exe loads this DLL as GSCCUSB.dll (its SHELL32.dll import        */
+/* renamed).                                                            */
+
+#define GC_INP_ADDR      0x42bf2c
+#define GC_OUTP_ADDR     0x42bf34
+/* mov edx,[esp+4] / xor eax,eax / in al,dx / ret */
+static const unsigned char GC_INP_CODE[8] =
+    { 0x8B, 0x54, 0x24, 0x04, 0x33, 0xC0, 0xEC, 0xC3 };
+/* mov edx,[esp+4] / mov eax,[esp+8] / out dx,al / ret */
+static const unsigned char GC_OUTP_CODE[10] =
+    { 0x8B, 0x54, 0x24, 0x04, 0x8B, 0x44, 0x24, 0x08, 0xEE, 0xC3 };
+
+/* Datel V3 byte exchange (comms mode 1 = GameShark on LPT), thiscall,
+   this = 0x43e200. Two nibbles, high first, as in GSPro.
+   0x4073ee: about 2 million polls per step, then [this+0x168] = 1 and
+             longjmp(this + 4, 1) ("Communication has timed out").
+   0x407524: waits until the Abort button sets 0x43e1ac; then _fcloseall,
+             clears the flag and returns 0. */
+#define GC_BYTE_ADDR     0x4073ee
+#define GC_BYTE_AB_ADDR  0x407524
+static const unsigned char GC_BYTE_CODE[12] =
+    { 0x8B, 0x44, 0x24, 0x04, 0x56, 0xC1, 0xF8, 0x04, 0x57, 0x8B, 0xF1, 0x50 };
+/* 0x40763e: byte exchange on an explicit port (auto-detect, connect),
+   thiscall (port, byte); about 200000 polls per step, then -1. */
+#define GC_BYTE_PORT_ADDR 0x40763e
+static const unsigned char GC_BYTE_PORT_CODE[16] =
+    { 0x8B, 0x44, 0x24, 0x08, 0x56, 0xC1, 0xF8, 0x04,
+      0x57, 0x50, 0xFF, 0x74, 0x24, 0x10, 0x8B, 0xF1 };
+#define GC_PORT_TMO_MS   100
+#define GC_ABORT         (*(volatile LONG *)0x43e1ac)
+#define GC_LONGJMP       (*(void (__cdecl **)(void *, int))0x42f830)   /* IAT: longjmp */
+#define GC_FCLOSEALL     (*(int (__cdecl **)(void))0x42f7f4)           /* IAT: _fcloseall */
+#define GC_ERRFLAG(self) (*(volatile int *)((BYTE *)(self) + 0x168))
+#define GC_TMO_MS        250          /* per handshake step */
+
+/* gscc pushes the port and the value as full dwords */
+static int __cdecl gc_outp(unsigned port, unsigned value)
+{
+    lpt_outp((unsigned short)(port & 0xFFFF), (int)(value & 0xFF));
+    return (int)value;
+}
+
+static int __cdecl gc_inp(unsigned port)
+{
+    return lpt_inp((unsigned short)(port & 0xFFFF)) & 0xFF;
+}
+
+static int __fastcall gc_byte(void *self, void *edx, int b)
+{
+    int st, r;
+    (void)edx;
+    r = fast_xchg_ex(b & 0xFF, GC_TMO_MS, NULL, &st);
+    if (st == FX_OK) {
+        GC_ERRFLAG(self) = 0;
+        return r & 0xFF;
+    }
+    /* same as the original after its timeout; the critical section is free */
+    GC_ERRFLAG(self) = 1;
+    GC_LONGJMP((BYTE *)self + 4, 1);
+    return -1;
+}
+
+static int __fastcall gc_byte_abortable(void *self, void *edx, int b)
+{
+    int st, r;
+    (void)edx;
+    r = fast_xchg_ex(b & 0xFF, 0, &GC_ABORT, &st);
+    if (st == FX_OK) {
+        GC_ERRFLAG(self) = 0;
+        return r & 0xFF;
+    }
+    if (st == FX_ABORTED || GC_ABORT) {
+        GC_FCLOSEALL();
+        GC_ABORT = 0;
+        return 0;
+    }
+    GC_ERRFLAG(self) = 1;         /* adapter lost */
+    return 0;
+}
+
+static int __fastcall gc_byte_port(void *self, void *edx, unsigned port, int b)
+{
+    int st, r;
+    (void)self; (void)edx;
+    if (map_port(port & 0xFFFF) != 0) return -1;   /* only the data register is a base */
+    r = fast_xchg_ex(b & 0xFF, GC_PORT_TMO_MS, NULL, &st);
+    return st == FX_OK ? (r & 0xFF) : -1;
+}
+
+/* 0x4073bd: one nibble exchange through the registers (getting in step
+   at connect), thiscall (nibble). GSCC counts 2 million polls per step;
+   over USB a poll takes ~1 ms, so that would be half an hour. Same steps
+   here, but with a clock: 2 s per step, then GSCC's own timeout path. */
+#define GC_NIBBLE_ADDR   0x4073bd
+static const unsigned char GC_NIBBLE_CODE[13] =
+    { 0x56, 0x57, 0xFF, 0x74, 0x24, 0x0C, 0x8B, 0xF1, 0xE8, 0x19, 0xFF, 0xFF, 0xFF };
+#define GC_NIBBLE_TMO_MS 2000
+
+static int gc_wait_flag(unsigned status, int want)
+{
+    DWORD start = GetTickCount();
+    for (;;) {
+        if (((lpt_inp((unsigned short)status) >> 3) & 1) == want) return 1;
+        if (GetTickCount() - start > GC_NIBBLE_TMO_MS) return 0;
+    }
+}
+
+static int __fastcall gc_nibble(void *self, void *edx, int n)
+{
+    unsigned port = *(unsigned *)((BYTE *)self + 0x164) & 0xFFFF;
+    int s;
+    (void)edx;
+    if ((lpt_inp((unsigned short)(port + 1)) >> 3) & 1) {
+        lpt_outp((unsigned short)port, 0);
+        if (!gc_wait_flag(port + 1, 0)) goto fail;
+    }
+    lpt_outp((unsigned short)port, (n & 0x0F) | 0x10);
+    if (!gc_wait_flag(port + 1, 1)) goto fail;
+    GC_ERRFLAG(self) = 0;
+    s = lpt_inp((unsigned short)(port + 1)) & 0xFF;
+    lpt_outp((unsigned short)port, 0);
+    return ((s ^ 0x80) >> 4) & 0xFF;
+fail:
+    GC_ERRFLAG(self) = 1;
+    GC_LONGJMP((BYTE *)self + 4, 1);
+    return -1;
+}
+
+/* TotalIO: report the service as installed and running */
+#define GC_FAKE_SCM  ((SC_HANDLE)(ULONG_PTR)0x7A110001)
+#define GC_FAKE_SVC  ((SC_HANDLE)(ULONG_PTR)0x7A110002)
+
+static void gc_running(LPSERVICE_STATUS st)
+{
+    if (!st) return;
+    memset(st, 0, sizeof(*st));
+    st->dwServiceType = SERVICE_KERNEL_DRIVER;
+    st->dwCurrentState = SERVICE_RUNNING;
+    st->dwControlsAccepted = SERVICE_ACCEPT_STOP;
+}
+
+static SC_HANDLE WINAPI gc_OpenSCManagerW(LPCWSTR machine, LPCWSTR db, DWORD access)
+{
+    (void)machine; (void)db; (void)access;
+    return GC_FAKE_SCM;
+}
+
+static SC_HANDLE WINAPI gc_OpenServiceW(SC_HANDLE scm, LPCWSTR name, DWORD access)
+{
+    (void)scm; (void)name; (void)access;
+    return GC_FAKE_SVC;
+}
+
+static SC_HANDLE WINAPI gc_CreateServiceW(SC_HANDLE scm, LPCWSTR name, LPCWSTR display,
+    DWORD access, DWORD type, DWORD start, DWORD err, LPCWSTR path, LPCWSTR group,
+    LPDWORD tag, LPCWSTR deps, LPCWSTR user, LPCWSTR pw)
+{
+    (void)scm; (void)name; (void)display; (void)access; (void)type; (void)start;
+    (void)err; (void)path; (void)group; (void)tag; (void)deps; (void)user; (void)pw;
+    return GC_FAKE_SVC;
+}
+
+static BOOL WINAPI gc_StartServiceW(SC_HANDLE svc, DWORD argc, LPCWSTR *argv)
+{
+    (void)svc; (void)argc; (void)argv;
+    return TRUE;
+}
+
+static BOOL WINAPI gc_ControlService(SC_HANDLE svc, DWORD ctl, LPSERVICE_STATUS st)
+{
+    (void)svc; (void)ctl;
+    gc_running(st);
+    return TRUE;
+}
+
+static BOOL WINAPI gc_QueryServiceStatus(SC_HANDLE svc, LPSERVICE_STATUS st)
+{
+    (void)svc;
+    gc_running(st);
+    return TRUE;
+}
+
+static BOOL WINAPI gc_CloseServiceHandle(SC_HANDLE h)
+{
+    (void)h;
+    return TRUE;
+}
+
+static void install_gscc_hooks(void)
+{
+    BYTE *base = (BYTE *)GetModuleHandleA(NULL);
+    IMAGE_NT_HEADERS *nt;
+    if (base != (BYTE *)0x400000) return;
+    nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    if (nt->OptionalHeader.SizeOfImage < 0x44000) return;
+    if (memcmp((void *)GC_INP_ADDR, GC_INP_CODE, sizeof(GC_INP_CODE)) != 0) return;
+    if (memcmp((void *)GC_OUTP_ADDR, GC_OUTP_CODE, sizeof(GC_OUTP_CODE)) != 0) return;
+    write_jmp((BYTE *)GC_INP_ADDR, (void *)gc_inp);
+    write_jmp((BYTE *)GC_OUTP_ADDR, (void *)gc_outp);
+    g_gsccHooked = 1;
+
+    hook_iat("ADVAPI32.dll", "OpenSCManagerW", (void *)gc_OpenSCManagerW);
+    hook_iat("ADVAPI32.dll", "OpenServiceW", (void *)gc_OpenServiceW);
+    hook_iat("ADVAPI32.dll", "CreateServiceW", (void *)gc_CreateServiceW);
+    hook_iat("ADVAPI32.dll", "StartServiceW", (void *)gc_StartServiceW);
+    hook_iat("ADVAPI32.dll", "ControlService", (void *)gc_ControlService);
+    hook_iat("ADVAPI32.dll", "QueryServiceStatus", (void *)gc_QueryServiceStatus);
+    hook_iat("ADVAPI32.dll", "CloseServiceHandle", (void *)gc_CloseServiceHandle);
+    /* the sync nibble stays on the registers, so also without Fast */
+    if (memcmp((void *)GC_NIBBLE_ADDR, GC_NIBBLE_CODE, sizeof(GC_NIBBLE_CODE)) == 0)
+        write_jmp((BYTE *)GC_NIBBLE_ADDR, (void *)gc_nibble);
+
+    if (!g_fast) return;
+    if (memcmp((void *)GC_BYTE_ADDR, GC_BYTE_CODE, sizeof(GC_BYTE_CODE)) != 0) return;
+    if (memcmp((void *)GC_BYTE_AB_ADDR, GC_BYTE_CODE, sizeof(GC_BYTE_CODE)) != 0) return;
+    write_jmp((BYTE *)GC_BYTE_ADDR, (void *)gc_byte);
+    write_jmp((BYTE *)GC_BYTE_AB_ADDR, (void *)gc_byte_abortable);
+    if (memcmp((void *)GC_BYTE_PORT_ADDR, GC_BYTE_PORT_CODE, sizeof(GC_BYTE_PORT_CODE)) == 0)
+        write_jmp((BYTE *)GC_BYTE_PORT_ADDR, (void *)gc_byte_port);
+    g_gsccFastHooked = 1;
+}
+
+/* ------------------------------------------------------------------ */
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
 {
@@ -1217,6 +1478,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         hook_rpm();
         if (g_fast) install_fast_hooks();
         install_xlink_hooks();
+        install_gscc_hooks();
     } else if (reason == DLL_PROCESS_DETACH) {
         g_stop = 1;
         /* at process exit the other threads have already stopped; do not wait */
