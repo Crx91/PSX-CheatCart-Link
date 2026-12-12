@@ -4,6 +4,7 @@ patch_exe.py - makes an old Win9x exe load the LPTUSB adapter DLL.
 Usage:
     python patch_exe.py "GSPro Modded.exe" "GSPro USB.exe"
     python patch_exe.py "Xlink95.exe" "Xlink95 USB.exe"
+    python patch_exe.py "gscc.exe" "gscc USB.exe"
 
 The original is left unchanged; a new exe is created.
 Only the name of one import DLL is changed (always the same length):
@@ -12,12 +13,17 @@ Only the name of one import DLL is changed (always the same length):
               to the real msvcrt, except _inp/_outp, which go to the adapter.
   X-Link 95:  "WINMM.dll"  -> "XLUSB.dll". XLUSB.dll forwards PlaySoundA to
               winmm and patches the exe's built-in _inp/_outp.
+  GSCC:       "SHELL32.dll" -> "GSCCUSB.dll". GSCCUSB.dll forwards the four
+              shell32 functions, patches GSCC's built-in inp/outp and
+              reports the TotalIO driver as running.
 """
 import struct
 import sys
 
 # import to rename -> new name (same length); the first one found is used
 RENAMES = [("MSVCRT.DLL", b"LPTUSB.dll"), ("WINMM.DLL", b"XLUSB.dll")]
+# exes recognised by a text in the file, with their own rename
+SPECIAL = [(b"Game Software Code Creator", ("SHELL32.DLL", b"GSCCUSB.dll"))]
 
 
 def main():
@@ -62,11 +68,13 @@ def main():
         no = rva2off(name_rva)
         names.append(d[no:d.index(b"\0", no)].decode("ascii", "replace").upper())
         o += 20
-    for OLD, NEW in RENAMES:
+    rules = [r for sig, r in SPECIAL if sig in d] or RENAMES
+    for OLD, NEW in rules:
         if OLD in names:
             break
     else:
-        print("No import of MSVCRT.dll or WINMM.dll found. Is it already patched?")
+        print("No import of %s found. Is it already patched?"
+              % " or ".join(r[0] for r in rules))
         return 1
     o = rva2off(imp_rva)
     found = False
