@@ -94,6 +94,12 @@ tolerant while the board is powered.
 
 ### Pro Micro
 
+> **Note:** the Pro Micro was the first attempt at an adapter. We soon moved
+> on to the RP2350-Plus, because it is faster and has more options (the Comms
+> Link for the GameShark 2.x and the Equalizer, and the Xplorer options for the
+> Xplorer 64). The Pro Micro still works for the V3 GameShark and the PSX
+> Xplorer.
+
 #### What you need
 
 - Pro Micro **5 V / 16 MHz** (ATmega32u4)
