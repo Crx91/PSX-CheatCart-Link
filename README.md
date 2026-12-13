@@ -74,7 +74,9 @@ The three programs need the
 | `tools/patch_exe.py` | Patches `GSPro Modded.exe`, `gscc.exe` or `Xlink95.exe` to use the shim |
 | `tools/xplorer_fcd_decrypt.py` | Decrypts a Blaze Xplorer `.FCD` ROM image |
 | `tools/datel_enc.py`, `tools/datel_lzari.py` | Decrypt / encrypt Datel `.enc` ROM images, unpack their LZARI files |
-| `tools/gs3_poc_memread.py`, `tools/gs3_test_memread.ps1` | Proof of concept: memory read in the GameShark Pro 3 main menu |
+| `tools/gs3_poc_memread.py`, `tools/gs3_test_memread.ps1` | Build the extended GameShark Pro 3.2 firmware from an original 3.2 ROM, and test it over the adapter |
+| `roms/gs-pro3/` | Extended GameShark Pro 3.2 firmware, see [below](#extended-gameshark-pro-32-firmware) |
+| `docs/gs-pro3-custom-rom.md` | GameShark Pro 3 research: hardware map, `.enc` and LZARI, the firmware extension |
 | `tools/analyse/` | Scripts that extract the addresses in `legacy/shim/gs_sites.h` from GSPro |
 | `tests/` | Simulation tests of both firmwares with an emulated cartridge |
 | `PROTOCOL.md` | How the cartridges talk over the parallel port, and the firmware commands |
@@ -193,6 +195,30 @@ memory cards, BIOS dump, Flash ROM), a GameShark 2.2 and a Datel Equalizer.
 Not yet tested: Test now, Equalizer upload and the extended firmware commands.
 Details, the supported releases and the command-line tool are in
 [`apps/shark-link/README.md`](apps/shark-link/README.md).
+
+## Extended GameShark Pro 3.2 firmware
+
+`roms/gs-pro3/gspro32-memread.enc` is the original GameShark Pro 3.2 firmware
+with two new cable commands in the **main menu**, so no game has to run:
+
+- **68h, memory read**: BIOS (BFC00000h), cartridge flash chip 1
+  (1F000000h), RAM and so on.
+- **69h, flash chip 2**: the second flash chip, which shares the address range
+  of chip 1 and is switched in with the latch.
+
+Together they dump the whole 384 KB cartridge ROM. Everything else in the
+firmware is unchanged.
+
+- Flash it with **Flash ROM** in Shark Link. `gspro32-memread.bin` is the
+  same image unencrypted, for a flash programmer or Unirom.
+- Tested on a GameShark Pro 3.2: it boots, and the BIOS and both flash chips
+  dump with matching checksums. Dumps of the chips are byte-equal to the
+  image.
+- `tools/gs3_poc_memread.py` builds it from an original 3.2 ROM;
+  `tools/gs3_test_memread.ps1 -What bios|rom|chip2` tests it without Shark
+  Link.
+- The protocol and how it works are in
+  [`docs/gs-pro3-custom-rom.md`](docs/gs-pro3-custom-rom.md).
 
 ## Xplorer Link (Xplorer / Xploder)
 
@@ -400,4 +426,5 @@ GSPro / PSX Utilities is software by Datel. GSCC is software by CMGSCCC.
 The Xplorer 64 research used X-Killer (Tim Schuerewegen) and the firmware dumps
 of [LibreShark/sharkdumps](https://github.com/LibreShark/sharkdumps). The
 firmware, Shark Link, Xplorer Link, Xplorer64 Link, the DLL shims, the scripts
-and the documentation in this repository are new.
+and the documentation in this repository are new. The extended GameShark Pro 3.2
+firmware in `roms/` is Datel's firmware with a small patch.
